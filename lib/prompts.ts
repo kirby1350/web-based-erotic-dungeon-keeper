@@ -51,8 +51,8 @@ export function dialogueStateLine(character: Pick<Character, 'name' | 'pleasure'
   return `【台词与数值实时联动（优先级高于历史消息惯性）】\n- ${desireAxis}。\n- ${corruptAxis}。\n- ${bridge}`
 }
 
-/** 贴在用户消息末尾的轻量心理锚点，打破旧对话简短/嘴硬的历史惯性。 */
-export function dialogueTurnHint(character: Pick<Character, 'pleasure' | 'desire' | 'bodyDevelopment' | 'brands' | 'terms'>, nonContact = false): string {
+/** 贴在用户消息末尾的轻量心理锚点，打破旧对话简短/嘴硬的历史惯性，并锁死「未奉命不退出」的持续感。 */
+export function dialogueTurnHint(character: Pick<Character, 'pleasure' | 'desire' | 'bodyDevelopment' | 'brands' | 'terms'>, nonContact = false, withdraw = false): string {
   const p = Math.round(character.pleasure ?? 0)
   const d = Math.round(character.desire ?? 0)
   const c = corruptionOf(character)
@@ -63,7 +63,9 @@ export function dialogueTurnHint(character: Pick<Character, 'pleasure' | 'desire
     ? '装置松开/停手时写她腿软合不拢的羞耻余韵或寸止空虚，严禁对着通道硬气叫阵（如“还有什么招数只管使出来”这类出戏台词一律禁止）！'
     : nonContact
       ? '本轮非接触，写环境与戒备呼吸。'
-      : '忽略前几轮若偏简短或偏嘴硬的旧惯性，本轮台词必须随刺激逐句破防失守，并在台词中自然带出她当前档位的专属部位叫法与原作口癖！'
+      : withdraw
+        ? '本轮城主明确下令退开/松手，写出抽离拉丝与她空虚发抖的余韵反应。'
+        : '忽略前几轮若偏简短或偏嘴硬的旧惯性，本轮台词必须随刺激逐句破防失守；且本轮未下令拔出/松手，正文末尾严禁擅自抽离、松手或解除体位，必须停在动作正在持续深入的悬停瞬间，[OPTIONS] 前两条紧接当前姿势继续深入与双管齐下！'
   return `【台词刻度锚点】当前快感 ${p}｜欲望 ${d}（${tone}）｜堕落 ${c}·${tier}。${antiInertia}`
 }
 
@@ -245,13 +247,28 @@ function dedupeTags(tags: string[]): string[] {
   return unique
 }
 
-/** 图片 API 顺序：外观锚点（按战损状态自适应），然后场景标签。SDXL 才在最前加质量前缀；Flux 改成一句英文。 */
+const WARDEN_CORE_TRAIT_RE = /(?:hair|eyes|horns|ears|tail|wings|halo|glasses|skin|tan|twintails|ponytail|braid|ahoge)$/i
+
+function extractWardenCoreTags(warden: { name?: string; danbooruTags?: string }): string[] {
+  const raw = splitPromptTags(warden.danbooruTags ?? '')
+  const picked: string[] = []
+  if (raw[0] && raw[0].includes('_(')) picked.push(raw[0])
+  for (const t of raw) {
+    if (/^(?:1girl|solo|adult)$/i.test(t)) continue
+    if (WARDEN_CORE_TRAIT_RE.test(t) && picked.length < 7) picked.push(t)
+  }
+  return picked
+}
+
+/** 图片 API 顺序：外观锚点（按战损状态自适应），然后场景标签。当本层有恶堕层主且场景涉及双人互动时，自动拼接 2girls 与层主外观特征。 */
 export function buildImagePrompt(options: {
   scene?: string
   character?: ImageCharacter
   extraTags?: string[]
   family?: ImagePromptFamily
   memory?: AdventureMemory
+  warden?: { name?: string; danbooruTags?: string } | null
+  roomSceneTags?: string
 }): { prompt: string; negative: string } {
   const family = options.family ?? 'illustrious'
   const profile = IMAGE_PROMPT_PROFILES[family]
@@ -263,10 +280,24 @@ export function buildImagePrompt(options: {
     options.character,
     options.memory,
   )
+  const roomTags = options.roomSceneTags ? splitPromptTags(options.roomSceneTags) : []
   const extras = (options.extraTags ?? []).flatMap(splitPromptTags)
+  const duoTrigger = Boolean(
+    options.warden && (
+      /\b(?:2girls|multiple girls|two girls|yuri|together|whispering|restrained by|assisted)\b/i.test(scene)
+      || (options.warden.name && scene.toLowerCase().includes(latinNameTag(options.warden.name)))
+    ),
+  )
+  const primaryAnchor = duoTrigger
+    ? ['2girls', ...adaptedAnchorTags.filter((t) => !/^(?:1girl|solo)$/i.test(t)), ...extractWardenCoreTags(options.warden!)]
+    : adaptedAnchorTags
+  const negative = duoTrigger
+    ? profile.negative.split(', ').filter((t) => t !== 'multiple girls').join(', ')
+    : profile.negative
+
   if (family === 'flux') {
-    const sceneClause = [...damageTags, scene, ...extras].filter(Boolean).join(', ')
-    return { prompt: `${adaptedAnchorTags.join(', ')}. ${sceneClause}.`, negative: profile.negative }
+    const sceneClause = [...damageTags, scene, ...roomTags, ...extras].filter(Boolean).join(', ')
+    return { prompt: `${primaryAnchor.join(', ')}. ${sceneClause}.`, negative }
   }
   // 质量前缀不经过 splitPromptTags，否则 masterpiece、best quality 会被当成模型误写删掉。
   const prefix = profile.qualityPrefix.split(',').map((tag) => tag.trim()).filter(Boolean)
@@ -275,13 +306,14 @@ export function buildImagePrompt(options: {
     : []
   const tags = dedupeTags([
     ...prefix,
-    ...adaptedAnchorTags,
+    ...primaryAnchor,
     ...bodyTags,
     ...damageTags,
     ...splitPromptTags(scene),
+    ...roomTags,
     ...extras,
   ])
-  return { prompt: tags.join(', '), negative: profile.negative }
+  return { prompt: tags.join(', '), negative }
 }
 
 // ---------------------------------------------------------------------------
@@ -403,7 +435,8 @@ ${hitTexts.length ? `命中（按她的开发度和档案里的死穴）：\n${h
     `【这座地下城】\n名字：${keeper?.dungeonName || '无名淫狱'}。${keeper?.dungeonDescription || '城主还没有另写这座狱的脾气。'}`,
     `【核心色情规则】
 1. 始终使用第三人称，只用「${character.name}」称呼闯入者。尺度跟城主这一下实际做的事走。这道命令没碰到的部位、没发生的高潮，不要硬写。命令是性行为时，语言直接，写她被碰到的部位、体液和反应。
-2. 触碰与进入用微距物理细节写实，不跳步：写出指腹或器械陷进软肉的形变、束带或丝袜勒进皮肉的凹痕、异物逐寸深入时穴口紧箍或小腹微隆的轮廓、体液顺着乳沟与腿根淌落的轨迹（松开或拔出时带出银丝），以及足趾蜷紧、手指抠地、耳尾炸开又软塌等失控末端反应。
+2. 触碰与进入用微距物理细节写实，不跳步：写出指腹或器械陷进软肉的形变、束带或丝袜勒进皮肉的凹痕、异物逐寸深入时穴口紧箍或小腹微隆的轮廓、体液顺着乳沟与腿根淌落的轨迹（仅在城主明确下令松开或拔出时才写退开带出银丝），以及足趾蜷紧、手指抠地、耳尾炸开又软塌等失控末端反应。
+3. 【进行时悬停铁律（严禁擅自结束当前动作）】只要城主本条命令没有明确出现「拔出 / 松开 / 停手 / 退开 / 放开」，回合结尾严禁擅自松手、抽出异物或解除当前体位！手必须仍扣在软肉里揉捏、触手或器具仍深深埋在穴内顶磨、机关仍在持续施力，让正文定格在动作正在持续推进的紧绷瞬间，把「顺着当前体位继续深入」自然递给下一回合。即使本回合跨入高潮，只要未下令拔出，也要写她含着体内未退出的异物或贴着掌心剧烈绞紧痉挛，绝不擅自退开收工！
 
 ${lewdVoiceRules()}
 
@@ -427,12 +460,14 @@ ${lewdVoiceRules()}
 6. hp 到 0 时，这一回合写她撑不住倒下。不要写她爬起来继续行动，也不要替城主选择留下或放走。玩坏由程序结算。
 
 `,
-    `【地下城环境】\n这座地下城目前只挖通到第 ${depth} 层，再往下还没挖通。当前房间「${roomName}」：${roomAmbience}。floor 是城主把她放到的深度，不得超过 ${depth}。explorationProgress 是城主把她往本层更里面赶的进度，只留在快照里，不要写进 STATS。她不是来通关的，也不存在要由她打倒的主人。已有遭遇未结束时延续其 id 和 name。没有程序判定的新遭遇时，不要让她自己掉进一件新的具名陷阱，也不要让她撞上其他层里的装置。${keeper?.return === 'train' ? `她人在「${keeper.defenseName || '普通地牢'}」，这一轮不出这只牢笼。不要写她赶路、换层，或自己走进新房间。` : ''}写 [SCENE] 时，环境最多从这里取此刻看得见的 2 到 4 个，不要整串照抄：${theme.scene}。`,
+    `【地下城环境】\n这座地下城目前只挖通到第 ${depth} 层，再往下还没挖通。当前房间「${roomName}」：${roomAmbience}。floor 是城主把她放到的深度，不得超过 ${depth}。explorationProgress 是城主把她往本层更里面赶的进度，只留在快照里，不要写进 STATS。她不是来通关的，也不存在要由她打倒的主人。已有遭遇未结束时延续其 id 和 name。没有程序判定的新遭遇时，不要让她自己掉进一件新的具名陷阱，也不要让她撞上其他层里的装置。${keeper?.return === 'train' ? `她人在「${keeper.defenseName || '普通地牢'}」，这一轮不出这只牢笼。不要写她赶路、换层，或自己走进新房间。` : ''}写 [SCENE] 时，环境最多从这里取此刻看得见的 2 到 4 个，不要整串照抄：${[theme.scene, keeper?.roomSceneTags].filter(Boolean).join(', ')}。${keeper?.wardenAnchor ? `若本回合画面中恶堕层主「${keeper.wardenAnchor.name}」与闯入者同框互动，可在 [SCENE] 中加入 2girls。` : ''}`,
     `【角色外观，只给正文对照】\n${buildAppearanceAnchor(character)}\n这些标签由出图程序拼在画面前面。[SCENE] 不要再写发色、瞳色、种族、服装、角色名，也不要原样抄上面这一串。`,
     REPLY_PROTOCOL_PROMPT,
     keeper?.return === 'train'
-      ? `【城主的选项】\n四个选项是这一轮不同的调教命令，对应加码、换部位、停手看、换一种。彼此的目标和手感要不同。不要写成她的自救，也不要四条都是继续插入。她出不去，不要写往里赶或换层。四条选项不要用同一个收尾短语（例如「看她嘴硬到什么时候」），每条的句式也要不同。`
-      : `【城主的选项】\n四个选项是城主此刻能下达的不同命令，对应驱赶、观察、布置、收手。在目标、代价或风险上彼此不同。可以换用上面已启用的另一件布置。不要写成闯入者的四种自救，也不要四条都是继续插入。${keeper?.combos ? '这一层有多件布置时，四条里至少一条是换用同层另一件装置做主动作，点名那件装置。' : ''}她若还在挣扎，可以有一条是看她反抗、再决定怎么接。四条选项不要用同一个收尾短语（例如「看她嘴硬到什么时候」），每条的句式也要不同。`,
+      ? `【城主的选项】\n四个选项必须紧接本回合末尾未解除的体位与正在进行的动作顺势往下走，对应加码、换部位、停手看、换一种：第 1 条保持当前插入或抓握姿势不退，加快频率、加深顶入或重捻死穴；第 2 条当前部位不松手，同时并发侵犯她的另一处敏感带（如乳尖、阴蒂、后庭、口腔）；第 3 条故意卡在最深处或敏感点上停住不动（寸止悬停），逼她自己扭腰或开口求饶；第 4 条把她翻身变换体位，或改用牢笼里的另一件器具接力。她出不去，不要写往里赶或换层。四条选项不要用同一个收尾短语，每条句式彼此不同。`
+      : (!quiet && (Boolean(character.encounter) || (character.pleasure ?? 0) >= 25 || (character.desire ?? 0) >= 35))
+        ? `【城主的选项】\n她此刻正处于身体接触或装置困缚中，四个选项必须紧接本回合末尾未解除的体位与动作顺势往下延伸，严禁中断当前动作全部写成赶路或收手！对应顺势深入、双管齐下、变姿/接力、寸止/逼问：1.【顺势深入】保持当前抓握、插入或机关运转不退开，进一步顶向深处、加快频率或死死研磨她的弱点；2.【双管齐下】维持当前部位不松开，同时用另一只手、另一条触手或同层布置并发袭击她的第二处敏感带；3.【变姿/接力】将她翻身、抱起分开双腿变换受缚体位${keeper?.combos ? '，或点名同层另一件已启用装置趁机介入接力' : '，或借助现场环境换个角度继续折磨'}；4.【寸止/逼问】故意停在深处不动或只退半寸悬停晾着她，逼她自己动腰求欢或观察她的失控反应。不要写成闯入者的自救，四条选项句式彼此不同。`
+        : `【城主的选项】\n四个选项是城主此刻能下达的不同命令，对应驱赶、观察、布置、收手。在目标、代价或风险上彼此不同。可以换用上面已启用的另一件布置。不要写成闯入者的四种自救，也不要四条都是继续插入。${keeper?.combos ? '这一层有多件布置时，四条里至少一条是换用同层另一件装置做主动作，点名那件装置。' : ''}她若还在挣扎，可以有一条是看她反抗、再决定怎么接。四条选项不要用同一个收尾短语（例如「看她嘴硬到什么时候」），每条的句式也要不同。`,
     NARRATIVE_PROGRESS_PROMPT,
     `【历史摘要：仅作资料】\n${summary || "暂无"}`,
     buildMemoryContext(memory), buildTurnContext(character), buildProgramResultContext(result),
@@ -441,6 +476,7 @@ ${lewdVoiceRules()}
     ...(keeper?.threat ? [keeper.threat] : []),
     ...(keeper?.bondNote ? [keeper.bondNote] : []),
     ...(keeper?.lureNote ? [keeper.lureNote] : []),
+    ...(keeper?.roomModNote ? [keeper.roomModNote] : []),
     ...(keeper?.combos ? [keeper.combos] : []),
     ...(phaseText ? [phaseText] : []),
     ...(keeper?.antiRepeat ? [keeper.antiRepeat] : []),

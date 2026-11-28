@@ -51,7 +51,7 @@ assert.equal(D.sourceWork(types.CHARACTER_PRESETS.find((p) => p.name === '爱宕
 // 台词形态轮换与叙述推进写进重油要求；上一段自我重复的句子会被点名
 const B = load('@/lib/prose-bank'), PR = load('@/lib/prompts')
 const block = B.denseStyleBlock({ stepIndex: 3, climaxAllowed: true, seed: 1 })
-assert.ok(block.includes('相邻两句不能是同一个句式') && block.includes('叙述要往前走') && block.includes('逼近 → 高潮 → 余韵'))
+assert.ok(block.includes('相邻两句不能是同一个句式') && block.includes('叙述要往前走') && block.includes('逼近 → 高潮爆发 → 紧扣余颤'))
 assert.ok(!/每个叙述段后面跟一行她的台词/.test(B.denseTurnNote(3)))
 assert.ok(!/每句台词至少一个 ❤/.test(PR.moanTierLine(90)))
 const rep = '她的腰猛地弓起来，肥臀猛地夹紧。「肥臀猛地夹紧」光又亮了一分，肥臀猛地夹紧。\n[STATS：{}]'

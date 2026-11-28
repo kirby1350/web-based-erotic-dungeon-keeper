@@ -1,6 +1,6 @@
 'use client'
 
-import { Flame, Heart, Sparkles, Swords, Bug, ChevronUp } from 'lucide-react'
+import { Flame, Heart, Sparkles, Swords, Bug, ChevronUp, Castle } from 'lucide-react'
 import type { KeeperSave } from '@/lib/keeper'
 import { RACE_INFO, type Character } from '@/lib/types'
 import { CORRUPT_TIERS, TERM_SLOTS, TERM_SLOT_LABEL } from '@/lib/terms'
@@ -42,10 +42,12 @@ export function StatusPanel({ character, keep, log, onOpenProfile }: { character
   const defenses = activeDefenses(c, keep)
   const tags = buffTags(c)
   const devTraits = visibleDevTraits(c.bodyDevelopment)
+  const estrus = (c.pleasure ?? 0) >= 70
   const highPleasure = (c.pleasure ?? 0) >= 80
   const nearClimax = (c.pleasure ?? 0) >= CLIMAX_AT - 10
   const resolved = resolvePortrait(c, usePortraitManifest())
   const hasArt = resolved.src != null
+  const heavyBreathe = resolved.state === 'fallen' || resolved.state === 'broken' || resolved.state === 'climax' || highPleasure
   const stageLabel = resolved.state ? (PORTRAIT_STAGE_ITEMS.find((s) => s.id === resolved.state)?.label ?? resolved.state) : null
   return (
     <div className="space-y-4 p-4" data-testid="status-panel">
@@ -56,9 +58,12 @@ export function StatusPanel({ character, keep, log, onOpenProfile }: { character
         </button>
       ) : <button type="button" onClick={onOpenProfile} title="翻开完整档案（可切换五阶立绘）" className={cn(
         'group relative block w-full overflow-hidden rounded-xl border bg-secondary aspect-[4/5] transition-all duration-500',
-        highPleasure ? 'border-pink-500/70 shadow-[0_0_22px_rgba(236,72,153,0.4)]' : 'border-border hover:border-primary/50',
+        highPleasure ? 'border-pink-500/70 shadow-[0_0_22px_rgba(236,72,153,0.4)]' : estrus ? 'border-pink-500/45 shadow-[0_0_14px_rgba(236,72,153,0.22)]' : 'border-border hover:border-primary/50',
       )}>
-        <StatePortrait character={c} className="w-full h-full transition-transform duration-500 group-hover:scale-[1.02]" />
+        <div className={cn('w-full h-full', heavyBreathe ? 'portrait-breathe-heavy' : 'portrait-breathe-calm')}>
+          <StatePortrait character={c} className="w-full h-full transition-transform duration-500 group-hover:scale-[1.02]" />
+        </div>
+        {estrus && <div aria-hidden className="pointer-events-none absolute inset-0 estrus-vignette" data-testid="estrus-vignette" />}
         {stageLabel && (
           <span className={cn(
             'absolute top-2.5 right-2.5 rounded-full border px-2 py-0.5 text-[10px] backdrop-blur-sm',
@@ -106,10 +111,29 @@ export function StatusPanel({ character, keep, log, onOpenProfile }: { character
         {defenses.length === 0 ? <p className="text-[11px] text-muted-foreground/60">这一层没有布置。</p> : (
           <ul className="space-y-1">
             {defenses.map((d) => (
-              <li key={`${d.kind}-${d.name}`} title={d.summary} className={cn('flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] border', d.engaged ? 'border-rose-400/50 bg-rose-500/10 text-rose-100' : 'border-border text-muted-foreground')}>
-                {d.kind === 'trap' ? <Swords className="w-3 h-3 flex-shrink-0" /> : <Bug className="w-3 h-3 flex-shrink-0" />}
+              <li key={`${d.kind}-${d.name}`} title={d.summary} className={cn(
+                'flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] border',
+                d.engaged
+                  ? 'border-rose-400/50 bg-rose-500/10 text-rose-100'
+                  : d.kind === 'warden'
+                    ? 'border-fuchsia-400/45 bg-fuchsia-500/10 text-fuchsia-100'
+                    : d.kind === 'room'
+                      ? 'border-purple-400/40 bg-purple-500/10 text-purple-100'
+                      : 'border-border text-muted-foreground',
+              )}>
+                {d.kind === 'warden' && d.wardenChar ? (
+                  <StatePortrait character={d.wardenChar} variant="avatar" className="w-4 h-4 rounded-full flex-shrink-0" />
+                ) : d.kind === 'room' ? (
+                  <Castle className="w-3 h-3 flex-shrink-0 text-purple-300" />
+                ) : d.kind === 'trap' ? (
+                  <Swords className="w-3 h-3 flex-shrink-0" />
+                ) : (
+                  <Bug className="w-3 h-3 flex-shrink-0" />
+                )}
                 <span className="truncate">{d.name}</span>
-                {d.engaged && <span className="ml-auto text-[10px] text-rose-300">缠着她</span>}
+                {d.roleLabel && <span className="text-[9px] opacity-80 truncate">· {d.roleLabel}</span>}
+                {d.bonded && <span className="ml-auto text-[10px] text-amber-300 font-bold flex-shrink-0">⚡宿命羁绊</span>}
+                {d.engaged && <span className="ml-auto text-[10px] text-rose-300 flex-shrink-0">缠着她</span>}
               </li>
             ))}
           </ul>

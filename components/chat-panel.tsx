@@ -3,11 +3,13 @@
 import { ReplyMarkdown } from '@/components/reply-markdown'
 import { StatePortrait } from '@/components/state-portrait'
 import { useState, useRef, useEffect, type MutableRefObject } from 'react'
-import { Send, Loader2, BookOpen, Square, RotateCcw, RefreshCw, Wrench, Zap, Sparkles, ShieldAlert, Unlock, HeartCrack } from 'lucide-react'
+import { Send, Loader2, BookOpen, Square, RotateCcw, RefreshCw, Wrench, Zap, Sparkles, ShieldAlert, Unlock, HeartCrack, Crown, ChevronDown, ChevronUp } from 'lucide-react'
 import { Character, AppSettings, StatusEffect, Encounter, EXPLORE_GAIN, ENCOUNTER_CLEAR_GAIN, getFloorTheme } from '@/lib/types'
 import { statusForTrap, type ProgramTurnResult } from '@/lib/adventure-context'
 import { getKeep, saveKeep } from '@/lib/storage'
-import { keeperPromptContext, recordSprung, rollPlacedDefense, sceneChrome } from '@/lib/keeper'
+import { isCharacterEngaged, keeperPromptContext, recordSprung, rollPlacedDefense, roomModOnFloor, sceneChrome } from '@/lib/keeper'
+import { KEEPER_POWER_LIST, buildKeeperPowerCommand, canCastKeeperPower, spendKeeperPower, type KeeperPowerId } from '@/lib/keeper-powers'
+import { playChainLatch, playEssenceChime, playHeartPulse } from '@/lib/sound-fx'
 import { buildOpeningUserPrompt, startScreenCopy } from '@/lib/prompts'
 import { cn } from '@/lib/utils'
 import { cleanContent } from '@/lib/chat-protocol'
@@ -36,18 +38,32 @@ export function ChatPanel({ character, settings, onRequestImage, onCharacterUpda
     pending, canRewind, beginTurn, retryPending, discardPending, undoLastTurn, rerollLastTurn, stop } = useAdventureSession({ character, settings, onRequestImage, onTurnCommit, onBusyChange })
   const [input, setInput] = useState('')
   const [showToolMenu, setShowToolMenu] = useState(false)
+  const [showPowers, setShowPowers] = useState(false)
   const [showInterrogation, setShowInterrogation] = useState(false)
-  const chrome = sceneChrome(keeperPromptContext(getKeep()), character.floor ?? 1)
+  const keepNow = getKeep()
+  const chrome = sceneChrome(keeperPromptContext(keepNow), character.floor ?? 1, isCharacterEngaged(character))
   const [showStatusPicker, setShowStatusPicker] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const pendingResultRef = useRef<ProgramTurnResult | null>(null)
-  const sendMessage = (text: string, isStart = false) => {
+  const sendMessage = (text: string, isStart = false, powerId?: KeeperPowerId) => {
     if (loading || summarising || pending) return
     const result = pendingResultRef.current
     pendingResultRef.current = null
-    beginTurn(isStart ? buildOpeningUserPrompt(character.name, keeperPromptContext(getKeep())) : text, result)
+    beginTurn(isStart ? buildOpeningUserPrompt(character.name, keeperPromptContext(getKeep())) : text, result, powerId)
     setInput('')
+  }
+  const castPower = (powerId: KeeperPowerId) => {
+    if (loading || summarising || pending) return
+    const latestKeep = getKeep()
+    const spent = spendKeeperPower(latestKeep, powerId, character)
+    if (!spent) return
+    saveKeep(spent)
+    if (powerId === 'crest_detonate') playHeartPulse(settings)
+    else if (powerId === 'armor_shatter') playChainLatch(settings)
+    else playEssenceChime(settings)
+    const cmd = buildKeeperPowerCommand(powerId, character, input)
+    sendMessage(cmd, false, powerId)
   }
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
@@ -72,9 +88,11 @@ export function ChatPanel({ character, settings, onRequestImage, onCharacterUpda
   const attemptEscape = () => {
     if (loading || summarising || pending || !character.encounter) return
     const enc = character.encounter
+    const nursery = roomModOnFloor(getKeep(), character.floor ?? 1)?.id === 'tentacle_nursery'
+    const clearGain = nursery ? Math.floor(ENCOUNTER_CLEAR_GAIN / 2) : ENCOUNTER_CLEAR_GAIN
     const newRestraint = enc.restraint - 1
     if (newRestraint <= 0) {
-      pendingResultRef.current = { kind: 'escape', encounter: null, explorationProgress: Math.min(100, (character.explorationProgress ?? 0) + ENCOUNTER_CLEAR_GAIN) }
+      pendingResultRef.current = { kind: 'escape', encounter: null, explorationProgress: Math.min(100, (character.explorationProgress ?? 0) + clearGain) }
       sendMessage(`城主让「${enc.name}」松开，${character.name}从这场遭遇里脱出来。`)
     } else {
       const weakened: Encounter = { ...enc, restraint: newRestraint }
@@ -364,7 +382,7 @@ export function ChatPanel({ character, settings, onRequestImage, onCharacterUpda
                   <span className="ml-2 text-[10px] text-muted-foreground/60 tracking-normal" data-testid="guard-retried"
                     title={`第一版没过检查，已自动重写一次：${msg.guard.first.join('；')}${msg.guard.failures.length ? `\n保留较好的一版，仍有：${msg.guard.failures.join('；')}` : ''}`}>· 已自动重写</span>
                 )}</span>
-                <ReplyMarkdown text={cleanContent(msg.content)} />
+                <ReplyMarkdown text={cleanContent(msg.content)} characterName={character.name} pleasure={character.pleasure} settings={settings} />
                 {i === messages.length - 1 && canRewind && !loading && !summarising && !pending && (
                   <div className="mt-2.5 pt-2 border-t border-border/50 flex items-center gap-3 text-[11px] text-muted-foreground">
                     <button
@@ -453,8 +471,51 @@ export function ChatPanel({ character, settings, onRequestImage, onCharacterUpda
         </div>
       )}
 
-      {/* Input */}
-      <div className="p-3 border-t border-border">
+      {/* Input + Collapsible Keeper Active Powers */}
+      <div className="p-3 border-t border-border space-y-2">
+        <div data-testid="keeper-powers-bar" className="rounded-lg border border-amber-500/25 bg-amber-950/15 px-2.5 py-1.5">
+          <button
+            type="button"
+            onClick={() => setShowPowers((v) => !v)}
+            className="w-full flex items-center justify-between text-[11px] text-amber-200/90 hover:text-amber-100"
+            aria-expanded={showPowers}
+          >
+            <span className="inline-flex items-center gap-1.5 font-semibold tracking-wider">
+              <Crown className="w-3.5 h-3.5 text-primary" />
+              城主权能
+              <span className="text-[10px] font-normal text-muted-foreground">（库存 {keepNow.progress.essence} 淫髓 · 瞬发控场）</span>
+            </span>
+            {showPowers ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+          </button>
+          {showPowers && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {KEEPER_POWER_LIST.map((pw) => {
+                const gate = canCastKeeperPower(pw.id, keepNow, character)
+                const disabled = loading || summarising || !!pending || !gate.ok
+                return (
+                  <button
+                    key={pw.id}
+                    type="button"
+                    data-testid={`keeper-power-${pw.id}`}
+                    disabled={disabled}
+                    onClick={() => castPower(pw.id)}
+                    title={gate.ok ? `${pw.description}（若下方输入框已写补充指令会一并附带）` : `${pw.description}\n不可释放：${gate.reason}`}
+                    className={cn(
+                      'rounded-md border px-2 py-1 text-left text-[11px] transition-all',
+                      gate.ok
+                        ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20 hover:border-amber-300'
+                        : 'border-border bg-secondary/40 text-muted-foreground opacity-55 cursor-not-allowed',
+                    )}
+                  >
+                    <span className="font-bold">{pw.name}</span>
+                    <span className="ml-1 text-[10px] text-primary">-{pw.cost}髓</span>
+                    <span className="block text-[9px] text-muted-foreground leading-tight">{pw.short}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
         <div className="flex gap-2 items-end">
           {/* Tool button */}
           <div className="relative flex-shrink-0" data-tool-menu>

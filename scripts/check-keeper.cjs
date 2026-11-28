@@ -77,3 +77,63 @@ console.log('Keeper checks passed: synergy and custom caps.')
   assert.ok(bank.denseStyleBlock(bank.denseBankOpts('揉她的乳', { pleasure: 40, encounter: null }, 3, [])).includes('不要复用示例'))
 }
 assert.ok(!bank.denseTurnNote(3).includes('不单独成段') && bank.denseTurnNote(3).includes('超过 1500 字不合格'))
+
+// 第四阶段：5 张城主主动权能卡扣费、门槛、确定性结算与退费，以及角色声线映射
+{
+  const powers = load('@/lib/keeper-powers')
+  const tts = load('@/lib/tts-voice')
+  const { CHARACTER_PRESETS } = load('@/lib/types')
+  assert.equal(powers.KEEPER_POWER_LIST.length, 5)
+  const narmaya = keeper.characterFromPreset(CHARACTER_PRESETS.find((p) => p.name === '娜露梅亚'))
+
+  let ks = keeper.emptyKeep()
+  assert.equal(powers.canCastKeeperPower('sensory_amplify', ks, narmaya).ok, false, 'not enough essence')
+  ks = keeper.grantEssence(ks, 60)
+  assert.equal(powers.canCastKeeperPower('crest_detonate', ks, narmaya).ok, false, 'needs crest/brand or pleasure >= 60')
+  assert.equal(powers.canCastKeeperPower('crest_detonate', ks, { ...narmaya, pleasure: 65 }).ok, true)
+  assert.equal(powers.canCastKeeperPower('crest_detonate', ks, { ...narmaya, brands: ['淫纹'] }).ok, true)
+
+  // 扣费与退费
+  const spent = powers.spendKeeperPower(ks, 'armor_shatter', narmaya)
+  assert.equal(spent.progress.essence, 50)
+  assert.equal(powers.refundKeeperPower(spent, 'armor_shatter').progress.essence, 60)
+
+  // 1) 感官倍增 ×1.6
+  const amp = powers.settleKeeperPower('sensory_amplify', { ...narmaya, pleasure: 20 }, { ...narmaya, pleasure: 40 }, { version: 1, entries: [] }, 't_amp')
+  assert.equal(amp.character.pleasure, 20 + Math.round(20 * 1.6))
+
+  // 2) 衣甲崩解：写破衣记忆 + 欲望 +10
+  const shatter = powers.settleKeeperPower('armor_shatter', narmaya, { ...narmaya, desire: 25 }, { version: 1, entries: [] }, 't_shatter')
+  assert.equal(shatter.character.desire, 35)
+  assert.ok(shatter.memory.entries.some((e) => e.text.includes('震碎撕裂')))
+
+  // 3) 催眠暗示：附加催眠状态 + 欲望 +12
+  const hyp = powers.settleKeeperPower('hypno_whisper', narmaya, { ...narmaya, desire: 30 }, { version: 1, entries: [] }, 't_hyp')
+  assert.equal(hyp.character.desire, 42)
+  assert.ok(hyp.character.statusEffects.some((s) => s.id === 'hypnosis'))
+
+  // 4) 淫纹引爆：快感直涨 +25
+  const det = powers.settleKeeperPower('crest_detonate', { ...narmaya, pleasure: 60 }, { ...narmaya, pleasure: 68 }, { version: 1, entries: [] }, 't_det')
+  assert.equal(det.character.pleasure, 93)
+
+  // 5) 时间凝滞：探索进度与拘束不流失，堆叠开发经验并爆发快感 +12
+  const trapped = { ...narmaya, explorationProgress: 40, encounter: { id: 'pit', name: '触手坑', kind: 'trap', summary: '', restraint: 2 } }
+  const stasis = powers.settleKeeperPower('time_stasis', trapped, { ...trapped, explorationProgress: 60, encounter: null, pleasure: 50 }, { version: 1, entries: [] }, 't_stasis')
+  assert.equal(stasis.character.explorationProgress, 40)
+  assert.equal(stasis.character.encounter?.restraint, 2)
+  assert.equal(stasis.character.pleasure, 62)
+  assert.equal(stasis.character.bodyDevelopment.exp.breast, 25)
+
+  // TTS 声线智能匹配与符号清理
+  assert.equal(tts.voiceProfileFor('信浓').persona, 'sleepy_soft')
+  assert.equal(tts.voiceProfileFor('柴郡').persona, 'playful_genki')
+  assert.equal(tts.voiceProfileFor('鹭泽文香').persona, 'shy_whisper')
+  assert.equal(tts.voiceProfileFor('娜露梅亚').persona, 'ara_onee')
+  assert.equal(tts.voiceProfileFor('娜露梅亚').slug, 'narmaya')
+  assert.equal(tts.emotionStageForPleasure(15), 'pure')
+  assert.equal(tts.emotionStageForPleasure(55), 'shaken')
+  assert.equal(tts.emotionStageForPleasure(85), 'climax')
+  assert.equal(tts.cleanDialogueForSpeech('「城主大人❤❤……别碰那里～」'), '城主大人，别碰那里')
+  assert.equal(tts.extractFirstDialogue('走廊昏暗。「呜……放开我！」她咬紧下唇。'), '「呜……放开我！」')
+  console.log('Keeper checks passed: phase 4 powers and TTS.')
+}

@@ -7,14 +7,17 @@ import type { AppSettings, Character, GameSession } from '@/lib/types'
 import { getKeep, getSession, saveGame, saveKeep } from '@/lib/storage'
 import { chatStream } from '@/lib/dzmm'
 import { buildStateRepairPrompt, buildSystemPrompt, dialogueTurnHint, withQualityPrefix } from '@/lib/prompts'
-import { advancePhase, grantEssence, hydrateCharacterPreset, keeperPresence, keeperPromptContext, tickCollectionPassive, turnEssence } from '@/lib/keeper'
+import { advancePhase, grantEssence, hydrateCharacterPreset, keeperPresence, keeperPromptContext, sceneChrome, settleFloorEnvironment, tickCollectionPassive, turnEssence } from '@/lib/keeper'
+import { refundKeeperPower, settleKeeperPower, type KeeperPowerId } from '@/lib/keeper-powers'
+import { playChainLatch, playClimaxBurst, playEssenceChime, playHeartPulse } from '@/lib/sound-fx'
+import { extractFirstDialogue, speakDialogueLine } from '@/lib/tts-voice'
 import { buildProgramResultContext, buildTurnContext, resolveTurnCharacter, type ProgramTurnResult } from '@/lib/adventure-context'
 import { buildMemoryInput, emptyMemory, mergeMemoryResponse, MEMORY_SUMMARY_PROMPT } from '@/lib/adventure-memory'
 import { newlyUnlockedDevTraits } from '@/lib/body-development'
 import { compactHistoryMessages, inspectReply, stripPlanLeak, parseOptions, replaceStateMetadata, salvageStateMetadata } from '@/lib/chat-protocol'
 import { checkReply, guardDisabled, pickBetter, retryNote, withRetryNote } from '@/lib/prose-guard'
 import { partyPromptBlock, together } from '@/lib/party'
-import { denseLength, denseBankOpts, denseStyleBlock, denseTurnNote, isNonContactTurn, rememberBankWords, repeatNote } from '@/lib/prose-bank'
+import { denseLength, denseBankOpts, denseStyleBlock, denseTurnNote, isNonContactTurn, isWithdrawTurn, rememberBankWords, repeatNote } from '@/lib/prose-bank'
 import { applyTermCommands, backfillCorruptionFromTurns, dkShortTermsLine, dkTerms, tickTerms } from '@/lib/terms-dk'
 import { termsChange } from '@/lib/terms'
 import { toast } from 'sonner'
@@ -152,6 +155,28 @@ export function useAdventureSession({ character, settings, onTurnCommit, onReque
       // A validated response can be saved again after storage recovery without another model call.
       checkpoint('ready', content, repaired)
       const completed = completeTurn(sessionRef.current, { ...pending, guard: currentPending.guard }, content, repaired)
+      let powerNote = ''
+      if (pending.powerId) {
+        const settledPower = settleKeeperPower(
+          pending.powerId,
+          pending.before,
+          completed.character,
+          completed.session.memory ?? emptyMemory(),
+          pending.id,
+        )
+        completed.character = settledPower.character
+        completed.session = { ...completed.session, memory: settledPower.memory }
+        powerNote = settledPower.note
+      }
+      const keepSnapshot = getKeep()
+      let envExtraEssence = 0
+      let envNotes: string[] = []
+      if (sceneChrome(keeperPromptContext(keepSnapshot), completed.character.floor ?? 1).mode === 'explore') {
+        const envSettled = settleFloorEnvironment(keepSnapshot, pending.before, completed.character, completed.character.floor ?? 1)
+        completed.character = envSettled.character
+        envExtraEssence = envSettled.extraEssence
+        envNotes = envSettled.notes
+      }
       completed.character = tickTerms(completed.character)
       if (together(completed.character) && completed.character.partner) completed.character = { ...completed.character, partner: tickTerms(completed.character.partner) }
       const changed = termsChange(dkTerms(pending.before), dkTerms(completed.character), completed.character.name)
@@ -162,15 +187,17 @@ export function useAdventureSession({ character, settings, onTurnCommit, onReque
       // This single write commits story, character, audit record and removal of pending work.
       saveGame(completed.character, savedSession)
       let passiveInfo: { gained: number; notes: string[] } = { gained: 0, notes: [] }
+      let totalEssenceGained = 0
       try {
         const live = advancePhase(getKeep(), getKeep().activeId, completed.character.encounter)
-        let gain = turnEssence(live, pending.before.pleasure ?? 0, completed.character.pleasure ?? 0, completed.character.floor ?? 1, completed.character)
+        let gain = turnEssence(live, pending.before.pleasure ?? 0, completed.character.pleasure ?? 0, completed.character.floor ?? 1, completed.character) + envExtraEssence
         // 双人一起时，同伴身上涨的快感也算淫髓
         if (together(pending.before) && pending.before.partner && completed.character.partner)
           gain += turnEssence(live, pending.before.partner.pleasure ?? 0, completed.character.partner.pleasure ?? 0, completed.character.floor ?? 1, completed.character.partner)
         const withTurnEssence = gain > 0 ? grantEssence(live, gain) : live
         const passive = tickCollectionPassive(withTurnEssence)
         passiveInfo = { gained: passive.gained, notes: passive.notes }
+        totalEssenceGained = gain + passive.gained
         saveKeep(passive.save)
       } catch { /* 淫髓没记上时，这一回合的正文和身体仍然算数 */ }
       committed = true
@@ -181,12 +208,28 @@ export function useAdventureSession({ character, settings, onTurnCommit, onReque
         setDraft('')
         setStatsError(completed.warnings.join('；'))
         onTurnCommit(completed.character)
+        // Web Audio 合成音效与自动语音反馈
+        const prevP = pending.before.pleasure ?? 0
+        const nextP = completed.character.pleasure ?? 0
+        if (nextP >= 95 && prevP < 95) playClimaxBurst(settings)
+        else if ((nextP >= 80 && prevP < 80) || pending.powerId === 'crest_detonate') playHeartPulse(settings)
+        else if ((completed.character.encounter && completed.character.encounter.name !== pending.before.encounter?.name) || pending.powerId === 'armor_shatter') playChainLatch(settings)
+        else if (totalEssenceGained > 0) playEssenceChime(settings)
+
+        if (powerNote) toast('👑 城主权能生效', { description: powerNote })
+        for (const note of envNotes) {
+          if (note.startsWith('⚡')) toast('宿命羁绊暴击', { description: note })
+        }
         if (changed) toast(`她改口了`, { description: changed })
         for (const trait of unlockedTraits) {
           toast(`觉醒敏感体质：${trait.title}`, { description: trait.detail })
         }
         if (passiveInfo.gained > 0 && passiveInfo.notes[0]) {
-          toast(`收藏室产出 +${passiveInfo.gained} 淫髓`, { description: passiveInfo.notes[0] })
+          toast(`驻防与收藏室产出 +${passiveInfo.gained} 淫髓`, { description: passiveInfo.notes[0] })
+        }
+        if (settings.ttsAutoRead && !settings.soundMuted) {
+          const firstQuote = extractFirstDialogue(inspection.narrative)
+          if (firstQuote) void speakDialogueLine(firstQuote, completed.character.name, settings, undefined, completed.character.pleasure ?? 0)
         }
         try { onRequestImage(withQualityPrefix(inspection.scene)) } catch { setStatsError('回合已保存，插图请求失败') }
       }
@@ -202,9 +245,9 @@ export function useAdventureSession({ character, settings, onTurnCommit, onReque
       runningRef.current = false
       if (mountedRef.current) { setLoading(false); setLoadingStage(null) }
     }
-  }, [settings.grokApiKey, settings.proseStyle, onTurnCommit, onRequestImage, publish])
+  }, [settings, onTurnCommit, onRequestImage, publish])
 
-  const beginTurn = useCallback((input: string, result: ProgramTurnResult | null = null) => {
+  const beginTurn = useCallback((input: string, result: ProgramTurnResult | null = null, powerId?: KeeperPowerId) => {
     if (runningRef.current || summaryRunningRef.current || sessionRef.current.pendingTurn) return
     const hydratedBefore = backfillCorruptionFromTurns(hydrateCharacterPreset(structuredClone(characterRef.current)), sessionRef.current.turns)
     const commanded = applyTermCommands(hydratedBefore, input)
@@ -217,14 +260,17 @@ export function useAdventureSession({ character, settings, onTurnCommit, onReque
     const dense = settings.proseStyle === 'dense'
     const bank = dense ? denseBankOpts(input, current, Date.now() % 100000, saved.recentBank ?? []) : null
     const nonContact = isNonContactTurn(input, result)
-    const termsNote0 = `\n\n${dkShortTermsLine(current, presence)}\n${dialogueTurnHint(current, nonContact)}`
+    const withdraw = isWithdrawTurn(input, result)
+    const termsNote0 = `\n\n${dkShortTermsLine(current, presence)}\n${dialogueTurnHint(current, nonContact, withdraw)}`
     const span = bank ? denseLength(bank.stepIndex) : null
     const termsNote = termsNote0 + (duo
       ? `\n（${duo.name}也在场：她只占 1 到 2 个叙述段、至少 1 行台词，其余段落都写${current.name}。${span ? `两个人合计 ${span.min} 到 ${span.max} 字，不因为有两个人就写长；` : ''}台词行数也按整段合计。[DESC] 之后写 [PARTNER:{"name":"${duo.name}","hp":…,"pleasure":…,"desire":…}]。）`
       : '')
     const history = compactHistoryMessages(saved.messages)
     const pending: PendingTurn = { id: crypto.randomUUID(), input, startedAt: Date.now(), before,
-      result: structuredClone(result), model: settings.chatModel, promptVersion: PROMPT_VERSION, phase: 'generating', draft: '', guard: { dense, stepIndex: bank ? bank.stepIndex : null },
+      result: structuredClone(result), model: settings.chatModel, promptVersion: PROMPT_VERSION, phase: 'generating', draft: '',
+      ...(powerId ? { powerId } : {}),
+      guard: { dense, stepIndex: bank ? bank.stepIndex : null },
       requestMessages: [
         { role: 'system', content: buildSystemPrompt(current, saved.summary, settings.proseStyle, result, saved.memory ?? emptyMemory(), keeperPromptContext(getKeep(), saved.messages.filter((m) => m.role === 'assistant').slice(-2).map((m) => m.content)), nonContact) + (current.partner ? `\n\n${partyPromptBlock(current, presence)}` : '') + (bank ? `\n\n${denseStyleBlock(bank)}` : '') },
         ...history.map((message) => ({ role: message.role, content: message.content })),
@@ -242,8 +288,13 @@ export function useAdventureSession({ character, settings, onTurnCommit, onReque
   }, [runTurn])
   const discardPending = useCallback(() => {
     if (runningRef.current || summaryRunningRef.current) return
-    try { publish({ ...sessionRef.current, pendingTurn: null }); setDraft(''); setStatsError('') }
-    catch { setStatsError('未能保存放弃操作，请检查浏览器存储空间') }
+    const droppedPower = sessionRef.current.pendingTurn?.powerId
+    try {
+      publish({ ...sessionRef.current, pendingTurn: null })
+      if (droppedPower) saveKeep(refundKeeperPower(getKeep(), droppedPower))
+      setDraft('')
+      setStatsError('')
+    } catch { setStatsError('未能保存放弃操作，请检查浏览器存储空间') }
   }, [publish])
 
   useEffect(() => {

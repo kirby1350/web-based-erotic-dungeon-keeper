@@ -96,6 +96,8 @@ export interface Character {
   terms?: import('@/lib/terms').TermsState
   // 已结算回合数，淫纹按它计时
   turnCount?: number
+  // 已在本局触发过「宿命羁绊暴击」的驻防恶堕层主记录（格式 `${floor}:${name}`）
+  metWardens?: string[]
   // 双人闯入：同行的另一个人（她自己的状态、称呼、立绘）。旧档没有。同伴身上不再嵌套同伴。
   partner?: Character | null
   // 双人闯入的场面状态：split 为真时两人已被拆开，场面只跟着当前这一个，同伴排在第二。
@@ -168,6 +170,7 @@ export type ImageTagPreset = 'none' | 'curvy'
 
 // 叙事文风（与常驻的「去油」文风禁令叠加，可切换密度/风格）
 export type ProseStyle = 'standard' | 'dense'
+export type TtsMode = 'sovits' | 'edge' | 'browser' | 'custom'
 
 export const PROSE_STYLE_LABELS: Record<ProseStyle, { label: string; hint: string }> = {
   standard: { label: '均衡叙事', hint: '节奏紧凑（接触回合约 450–750 字），兼顾剧情推进与心理反差，全程启用去套话约束' },
@@ -195,6 +198,20 @@ export interface AppSettings {
   cloudAccessKey?: string
   cloudSecretKey?: string
   cloudPublicUrl?: string
+  /** 顶部一键静音开关（同时控制 WebAudio 音效与自动语音） */
+  soundMuted?: boolean
+  /** WebAudio 合成音效音量 0..1 */
+  sfxVolume?: number
+  /** 台词语音朗读后端：sovits（本地无审查）| edge（免配置在线合成）| browser（浏览器本地语音）| custom */
+  ttsMode?: TtsMode
+  ttsModeVersion?: number
+  /** 新回合自动朗读第一句引号台词 */
+  ttsAutoRead?: boolean
+  ttsEndpoint?: string
+  ttsApiKey?: string
+  ttsVoice?: string
+  /** 本地 GPT-SoVITS 参考音目录（默认 F:\GPT-SoVITS\voices） */
+  sovitsVoicesDir?: string
 }
 
 export const IMAGE_MODELS: Record<ImageModel, { label: string; modelId: string; family: ImagePromptFamily; apiVersion?: 'v1' | 'v2' }> = {

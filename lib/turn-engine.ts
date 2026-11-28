@@ -22,6 +22,8 @@ export interface PendingTurn {
   originalReply?: string
   repaired?: boolean
   promptVersion: string
+  /** 本回合发动的城主主动权能 ID（若有，则在 completeTurn 后叠加确定性结算） */
+  powerId?: import('@/lib/keeper-powers').KeeperPowerId
   /** 代码侧字数/台词/否定句检查。guarded 为真表示已检查（含至多一次重生成），恢复时不再重跑。 */
   guard?: { dense: boolean; stepIndex: number | null; guarded?: boolean; retried?: boolean; first?: string[]; failures?: string[]; firstClear?: string[]; clear?: string[]; extraMs?: number }
 }

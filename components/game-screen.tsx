@@ -1,12 +1,13 @@
 ﻿'use client'
 
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { Settings, IdCard, PanelLeftClose, PanelLeftOpen, ImageIcon, ChevronDown, ChevronUp, Sparkles } from 'lucide-react'
+import { Settings, IdCard, PanelLeftClose, PanelLeftOpen, ImageIcon, ChevronDown, ChevronUp, Sparkles, Volume2, VolumeX } from 'lucide-react'
 import { CharacterProfile, sessionHistory } from '@/components/character-profile'
 import { cn } from '@/lib/utils'
 import { Character, AppSettings } from '@/lib/types'
-import { getKeep, getSession, getSettings, saveCharacter } from '@/lib/storage'
-import { keeperPromptContext, sceneChrome, type IntruderFate } from '@/lib/keeper'
+import { getKeep, getSession, getSettings, saveCharacter, saveSettings } from '@/lib/storage'
+import { stopActiveSpeech } from '@/lib/tts-voice'
+import { isCharacterEngaged, keeperPromptContext, sceneChrome, type IntruderFate } from '@/lib/keeper'
 import { ExploreControls } from '@/components/explore-controls'
 import { MobileStatusBar } from '@/components/status-panel'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -50,7 +51,8 @@ export function GameScreen({ character: initialCharacter, onBack, onSettle, chea
   const [showArt, setShowArt] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [changeLog, setChangeLog] = useState<string[]>([])
-  // 回合开始时记下她，回合结束时比一比，写进「最近变化」
+  const [impactPulse, setImpactPulse] = useState(0)
+  // 回合开始时记下她，回合结束时比一比，写进「最近变化」，并在绝顶/触发陷阱/新刻烙印时触发瞬态反馈
   const turnStart = useRef<Character | null>(null)
   const characterRef = useRef(character)
   characterRef.current = character
@@ -58,8 +60,24 @@ export function GameScreen({ character: initialCharacter, onBack, onSettle, chea
     if (busy) { turnStart.current = characterRef.current; return }
     const before = turnStart.current
     turnStart.current = null
-    if (before) setChangeLog((log) => pushChanges(log, statusChanges(before, characterRef.current)))
+    if (before) {
+      const after = characterRef.current
+      setChangeLog((log) => pushChanges(log, statusChanges(before, after)))
+      const crossedClimax = (after.pleasure ?? 0) >= 95 && (before.pleasure ?? 0) < 95
+      const newTrap = Boolean(after.encounter && after.encounter.name !== before.encounter?.name)
+      const newBrand = (after.brands?.length ?? 0) > (before.brands?.length ?? 0)
+      if (crossedClimax || newTrap || newBrand) {
+        setImpactPulse((n) => n + 1)
+      }
+    }
   }, [busy])
+  const toggleMute = () => {
+    const nextMuted = !settings.soundMuted
+    if (nextMuted) stopActiveSpeech()
+    const nextSettings = { ...settings, soundMuted: nextMuted }
+    saveSettings(nextSettings)
+    setSettings(nextSettings)
+  }
   const actions = useRef<ExploreActions>({ explore: () => {}, advanceFloor: () => {} })
   const collapseAsked = useRef(false)
   const settleRef = useRef(onSettle)
@@ -89,7 +107,7 @@ export function GameScreen({ character: initialCharacter, onBack, onSettle, chea
       onConfirm: (text) => replaceCharacter(splitParty(characterRef.current, text)) })
   }
   const keepView = getKeep()
-  const chrome = sceneChrome(keeperPromptContext(keepView), character.floor ?? 1)
+  const chrome = sceneChrome(keeperPromptContext(keepView), character.floor ?? 1, isCharacterEngaged(character))
   const dead = (character.hp ?? 1) <= 0
   const explore = () => { if (!busy) actions.current.explore() }
   const advance = () => { if (!busy) actions.current.advanceFloor() }
@@ -97,7 +115,10 @@ export function GameScreen({ character: initialCharacter, onBack, onSettle, chea
   const training = chrome.mode === 'train'
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
+    <div key={`root-${impactPulse > 0 ? 'live' : 'init'}`} className={cn('h-screen flex flex-col overflow-hidden relative', impactPulse > 0 && 'screen-shake-subtle')}>
+      {impactPulse > 0 && (
+        <div key={`flash-${impactPulse}`} aria-hidden className="pointer-events-none fixed inset-0 z-40 climax-flash-pulse" data-testid="climax-flash" />
+      )}
       <header className={cn('flex flex-wrap items-center justify-between gap-2 px-3 lg:px-4 py-2 border-b backdrop-blur-sm flex-shrink-0', training ? 'border-rose-500/30 bg-rose-950/40' : 'border-border bg-card/80')}>
         <div className="flex items-center gap-2 flex-shrink-0">
           <h1 className="text-base font-bold gold-text tracking-widest">地下城城主</h1>
@@ -108,6 +129,19 @@ export function GameScreen({ character: initialCharacter, onBack, onSettle, chea
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {!(isDesktop && navOpen) && <FateActions character={character} disabled={busy} reasons={false} onSettle={(fate) => onSettle(character, fate)} />}
+          <button
+            type="button"
+            data-testid="mute-toggle"
+            onClick={toggleMute}
+            title={settings.soundMuted ? '已静音（点击开启音效与语音）' : '点击一键静音'}
+            className={cn(
+              'flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs transition-colors',
+              settings.soundMuted ? 'border-rose-400/40 bg-rose-950/30 text-rose-200' : 'border-border bg-secondary text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {settings.soundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{settings.soundMuted ? '静音' : '音效'}</span>
+          </button>
           <button onClick={() => setShowProfile(true)} data-testid="open-profile" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-secondary text-xs text-muted-foreground">
             <IdCard className="w-3.5 h-3.5" /><span className="hidden sm:inline">档案</span>
           </button>

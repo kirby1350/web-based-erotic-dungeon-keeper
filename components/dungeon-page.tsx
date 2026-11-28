@@ -8,9 +8,11 @@ import { PRESET_TRAPS, TRAP_GROUPS, trapGroup, type AppSettings, type Character 
 import { chatStream } from '@/lib/dzmm'
 import { buildMonsterPrompt, buildWorkshopTrapPrompt } from '@/lib/prompts'
 import {
-  PRESET_MONSTERS, TEMP_MONSTER_COST, encounterId, floorBonus, floorThemed, levelUpMonster, levelUpTrap, lureOnFloor, monsterFromPreset, monsterMutationSummary, pinchMonster, setGuard,
-  stuffDefense, trapFromPreset, triggerChance, unstuffDefense, type KeeperMonster, type KeeperSave, type KeeperTrap,
+  PRESET_MONSTERS, ROOM_MODS, TEMP_MONSTER_COST, WARDEN_ROLES, buyRoomMod, encounterId, floorBonus, floorThemed, levelUpMonster, levelUpTrap, monsterFromPreset, monsterMutationSummary, pinchMonster, roomModOnFloor, setGuard,
+  stuffDefense, trapFromPreset, triggerChance, unstuffDefense, wardenBondedWith, wardenHitBonus, wardenOnFloor, type KeeperMonster, type KeeperSave, type KeeperTrap, type RoomModId,
 } from '@/lib/keeper'
+import { playEssenceChime } from '@/lib/sound-fx'
+import { StatePortrait } from '@/components/state-portrait'
 import { CUSTOM_LIMITS, customBlock, customCost, floorSynergies } from '@/lib/synergy'
 import {
   CATEGORY_SHEET, FLOOR_MONSTER_CAP, FLOOR_TRAP_CAP, LEVEL_RULES, MONSTER_MUTATIONS, TRAP_CATEGORIES, groupIcon, guessCategory, hitPreview, levelUpBlock,
@@ -164,7 +166,10 @@ export function DungeonPage({ keep, settings, onKeep, onBack, initialTab = 'layo
             const combos = floorSynergies(keep, index + 1)
             const themed = floorThemed(keep, index + 1)
             const bonus = floorBonus(keep, index + 1)
-            const lure = lureOnFloor(keep, index + 1)
+            const warden = wardenOnFloor(keep, index + 1)
+            const roomMod = roomModOnFloor(keep, index + 1)
+            const wBonus = wardenHitBonus(keep, index + 1)
+            const bonded = Boolean(wardenBondedWith(warden, target))
             const traps = floor.trapIds.map((id) => keep.traps.find((t) => t.id === id)).filter((t): t is KeeperTrap => !!t)
             const monsters = floor.monsterIds.map((id) => keep.monsters.find((m) => m.id === id)).filter((m): m is KeeperMonster => !!m)
             const canDrop = picked && (picked.kind === 'trap' ? traps.length < FLOOR_TRAP_CAP || floor.trapIds.includes(picked.id) : monsters.length < FLOOR_MONSTER_CAP || floor.monsterIds.includes(picked.id))
@@ -181,17 +186,59 @@ export function DungeonPage({ keep, settings, onKeep, onBack, initialTab = 'layo
                     </div>
                   ) : (
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-bold">{floor.name}</p>
-                      <p className="text-[11px] text-muted-foreground line-clamp-1">{floor.ambience}</p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-sm font-bold">{floor.name}</p>
+                        {roomMod && (
+                          <span className="rounded border border-purple-400/50 bg-purple-500/15 px-1.5 py-0.5 text-[10px] text-purple-100" title={roomMod.summary}>
+                            🏰 {roomMod.name}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground line-clamp-1">{roomMod ? `${roomMod.ambience}` : floor.ambience}</p>
                     </div>
                   )}
+                  <label className="flex items-center gap-1 text-[10px] text-muted-foreground flex-shrink-0">
+                    <select
+                      aria-label={`第${index + 1}层房间改造`}
+                      value={floor.roomMod ?? ''}
+                      onChange={(e) => {
+                        const modId = (e.target.value || null) as RoomModId | null
+                        const next = buyRoomMod(keep, index, modId)
+                        if (modId && next === keep && floor.roomMod !== modId) {
+                          setNotice(`改建「${ROOM_MODS[modId].name}」需 ${ROOM_MODS[modId].cost} 淫髓，当前不足。`)
+                          return
+                        }
+                        if (modId && next !== keep) playEssenceChime(settings)
+                        setNotice('')
+                        onKeep(next)
+                      }}
+                      className="rounded border border-border bg-secondary px-1.5 py-0.5 text-[10px] text-foreground max-w-[9.5rem]"
+                    >
+                      <option value="">普通石室（未改造）</option>
+                      {(Object.keys(ROOM_MODS) as RoomModId[]).map((id) => {
+                        const m = ROOM_MODS[id]
+                        return (
+                          <option key={id} value={id}>
+                            {floor.roomMod === id ? `✓ ${m.name}` : `${m.name}（${m.cost}髓）`}
+                          </option>
+                        )
+                      })}
+                    </select>
+                  </label>
                   {editFloor !== index && <button type="button" aria-label={`编辑第${index + 1}层`} onClick={() => setEditFloor(index)} className="p-1 text-muted-foreground"><Pencil className="w-3.5 h-3.5" /></button>}
                 </div>
-                {(combos.length > 0 || themed.length > 0 || lure) && (
+                {(combos.length > 0 || themed.length > 0 || warden || roomMod) && (
                   <div className="flex flex-wrap gap-1 text-[10px]">
                     {combos.length > 0 && <span data-testid="synergy" className="px-1.5 py-0.5 rounded border border-fuchsia-400/40 bg-fuchsia-500/10 text-fuchsia-100">连携 +{Math.round(bonus.synergy * 100)}% 淫髓：{combos.map((c) => c.name).join('、')}</span>}
                     {themed.length > 0 && <span data-testid="theme-bonus" className="px-1.5 py-0.5 rounded border border-emerald-400/40 bg-emerald-500/10 text-emerald-100">主题契合 · 触发 {Math.round(triggerChance(keep, index + 1) * 100)}% · +{Math.round(bonus.theme * 100)}%</span>}
-                    {lure && <span data-testid="lure-bonus" className="px-1.5 py-0.5 rounded border border-pink-400/40 bg-pink-500/10 text-pink-100">⛓ 活体肉饵·{lure.name} · +15% 淫髓</span>}
+                    {roomMod && <span data-testid="room-mod-badge" className="px-1.5 py-0.5 rounded border border-purple-400/40 bg-purple-500/10 text-purple-100">{roomMod.short}</span>}
+                    {warden && (
+                      <span data-testid="lure-bonus" className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-pink-400/40 bg-pink-500/10 text-pink-100">
+                        <StatePortrait character={warden.character} variant="avatar" className="w-3.5 h-3.5 rounded-full" />
+                        <span>👑 {WARDEN_ROLES[warden.wardenRole ?? 'livestock'].label}·{warden.name} · +{Math.round(bonus.lure * 100)}% 淫髓</span>
+                        {bonded && <span className="text-amber-300 font-bold">⚡宿命羁绊</span>}
+                      </span>
+                    )}
                   </div>
                 )}
                 <div className="flex flex-wrap gap-1.5">
@@ -203,7 +250,7 @@ export function DungeonPage({ keep, settings, onKeep, onBack, initialTab = 'layo
                       <span key={trap.id} className="flex items-center gap-1 px-2 py-1 rounded-md border border-border bg-secondary/40 text-[11px]">
                         <span aria-hidden>{groupIcon(trapCategory(trap))}</span><button type="button" onClick={() => setDetail({ kind: 'trap', id: trap.id })} className="font-bold">{trap.name}</button>
                         {(trap.level ?? 1) > 1 && <span className="text-amber-300">Lv{trap.level}</span>}
-                        {hit && <Dots score={hit.score} />}
+                        {hit && <Dots score={Math.min(3, hit.score + wBonus)} />}
                         <button type="button" aria-label={`取出${trap.name}`} onClick={() => onKeep(unstuffDefense(keep, 'trap', trap.id))} className="text-muted-foreground"><X className="w-3 h-3" /></button>
                       </span>
                     )
@@ -217,7 +264,7 @@ export function DungeonPage({ keep, settings, onKeep, onBack, initialTab = 'layo
                       <span key={monster.id} className="flex items-center gap-1 px-2 py-1 rounded-md border border-border bg-secondary/40 text-[11px]">
                         <span aria-hidden>👾</span><button type="button" onClick={() => setDetail({ kind: 'monster', id: monster.id })} className="font-bold">{monster.temporary ? '临时·' : ''}{monster.name}</button>
                         {(monster.level ?? 1) > 1 && <span className="text-amber-300">Lv{monster.level}</span>}
-                        {mHit && <Dots score={mHit.score} />}
+                        {mHit && <Dots score={Math.min(3, mHit.score + wBonus)} />}
                         <button type="button" aria-pressed={guard} title={guard ? '守在这一层：她在这层时先出场' : '设为守层'} aria-label={`${monster.name}守层`} onClick={() => onKeep(setGuard(keep, index, guard ? null : monster.id))} className={guard ? 'text-amber-300' : 'text-muted-foreground'}>
                           {guard ? <Shield className="w-3 h-3" /> : <Star className="w-3 h-3" />}
                         </button>

@@ -280,7 +280,7 @@ export default function HomePage() {
     openScene(planned.character)
   }
 
-  const updateCaptive = (record: CaptiveRecord, patch: Partial<Pick<CaptiveRecord, 'fate' | 'character' | 'recall' | 'cage' | 'ledger'>>) => {
+  const updateCaptive = (record: CaptiveRecord, patch: Partial<Pick<CaptiveRecord, 'fate' | 'character' | 'recall' | 'cage' | 'ledger' | 'lureFloor' | 'wardenFloor' | 'wardenRole'>>) => {
     const next = getKeep()
     if (!next.collection.some((item) => item.id === record.id)) return
     commitKeep({

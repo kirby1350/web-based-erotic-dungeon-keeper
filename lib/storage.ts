@@ -62,6 +62,18 @@ export function getSettings(): AppSettings {
     if (!VALID_IMAGE_TAG_PRESETS.includes(merged.imageTagPreset)) merged.imageTagPreset = 'none'
     if (!VALID_PROSE_STYLES.includes(merged.proseStyle)) merged.proseStyle = 'standard'
     if (!VALID_TENSORART_MODELS.includes(merged.tensorartModel)) merged.tensorartModel = 'wai_nsfw_v16'
+    if (!parsed?.ttsModeVersion) {
+      if (!parsed?.ttsMode || parsed.ttsMode === 'edge') merged.ttsMode = 'sovits'
+      if (!parsed?.ttsEndpoint) merged.ttsEndpoint = 'http://127.0.0.1:9880/tts'
+      if (!parsed?.sovitsVoicesDir) merged.sovitsVoicesDir = 'F:\\GPT-SoVITS\\voices'
+      merged.ttsModeVersion = 2
+    }
+    if (merged.ttsMode !== 'sovits' && merged.ttsMode !== 'edge' && merged.ttsMode !== 'browser' && merged.ttsMode !== 'custom') merged.ttsMode = 'sovits'
+    merged.soundMuted = merged.soundMuted === true
+    merged.ttsAutoRead = merged.ttsAutoRead === true
+    merged.sfxVolume = typeof merged.sfxVolume === 'number' && Number.isFinite(merged.sfxVolume)
+      ? Math.max(0, Math.min(1, merged.sfxVolume))
+      : 0.45
     merged.cheatMode = merged.cheatMode === true
     merged.chatApiKey = ''
     if (merged.chatModel === 'x-apex-neo-16k' || merged.chatModel === 'Apex-Neo-0213-16k') merged.chatModel = 'x-apex-surge-0505-16k'
@@ -98,6 +110,15 @@ export function getDefaultSettings(): AppSettings {
     cloudAccessKey: '',
     cloudSecretKey: '',
     cloudPublicUrl: '',
+    soundMuted: false,
+    sfxVolume: 0.45,
+    ttsMode: 'sovits',
+    ttsModeVersion: 2,
+    ttsAutoRead: false,
+    ttsEndpoint: 'http://127.0.0.1:9880/tts',
+    ttsApiKey: '',
+    ttsVoice: '',
+    sovitsVoicesDir: 'F:\\GPT-SoVITS\\voices',
   }
 }
 
@@ -183,6 +204,7 @@ export function exportAll(): string {
       tensorartApiKey: '',
       cloudAccessKey: '',
       cloudSecretKey: '',
+      ttsApiKey: '',
     },
     character: getCharacter(),
     session: getSession(),
@@ -208,6 +230,7 @@ export function importAll(raw: string): boolean {
       tensorartApiKey: current.tensorartApiKey,
       cloudAccessKey: current.cloudAccessKey,
       cloudSecretKey: current.cloudSecretKey,
+      ttsApiKey: current.ttsApiKey,
     })
   }
   if (data.character) saveGame(data.character, normalizeSession(data.session))

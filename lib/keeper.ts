@@ -16,15 +16,113 @@ import {
 import { emptyMemory, readMemory, type AdventureMemory } from '@/lib/adventure-memory'
 import { unlockedDevTraits } from '@/lib/body-development'
 import { cleanContent } from '@/lib/chat-protocol'
-import { floorSynergies, synergyBonus } from '@/lib/synergy'
+import { floorSynergies, synergyBonus, tagsOf } from '@/lib/synergy'
 import { BASE_TRIGGER, FLOOR_MONSTER_CAP, FLOOR_TRAP_CAP, MONSTER_MUTATIONS, PHASES, THEME_BONUS, THEME_TRIGGER, TRAP_CATEGORIES, antiRepeatLine, monsterLevelUpBlock, monsterNextLevelRule, monsterParts, nextLevelRule, levelUpBlock, relayLine, themeMatch, trapCategory, trapHabit, trapParts, trapPromptLine, trapRestraint, trapSheet, trapStatusId, trapStatuses } from '@/lib/trap-craft'
 import { emptyCampaign, isRaidMember, RAID_PARTY, readCampaign, threatPromptLine, type Campaign } from '@/lib/campaign'
-import { backfillCorruptionFromTurns } from '@/lib/terms-dk'
+import { backfillCorruptionFromTurns, corruptionOf } from '@/lib/terms-dk'
+import { corruptTierOf } from '@/lib/terms'
+import { DK_TERMS } from '@/lib/terms-canon'
 
 export type OpeningKind = 'personal' | 'trap' | 'monster' | 'corridor'
 export type IntruderFate = 'kept' | 'broken' | 'defeated'
 export type CollectionReturn = 'train' | 'recall' | 'reexplore' | 'pretend'
 export type CageKind = 'cell' | 'machine' | 'ranch' | 'tentacle' | 'breeding'
+export type WardenRole = 'temptress' | 'enforcer' | 'livestock'
+export type RoomModId =
+  | 'aphro_conservatory'
+  | 'milking_pasture'
+  | 'mirror_gallery'
+  | 'tentacle_nursery'
+  | 'hypno_sanctum'
+  | 'sensory_prison'
+
+export const WARDEN_ROLES: Record<WardenRole, { label: string; short: string; desc: string }> = {
+  temptress: {
+    label: '惑心助教',
+    short: '行动欲望+8 · 贴耳劝诱',
+    desc: '闯入者在本层行动每回合欲望 +8；在叙事中主动现身贴耳劝诱、示范侍奉城主（后台产髓 +2/轮）。',
+  },
+  enforcer: {
+    label: '拘束副官',
+    short: '命中+1 · 拘束保底Lv2',
+    desc: '本层陷阱/魔物触发率提升、命中预览 +1，初次受缚保底 Lv2；叙事中亲手按住四肢封死退路（后台产髓 +2/轮）。',
+  },
+  livestock: {
+    label: '产乳苗床',
+    short: '本层+15%髓 · 产髓+3/+5',
+    desc: '公开肉饵展示动摇心神（本层淫髓 +15%），迷宫每推进 1 轮自动产出 +3 淫髓（泌乳/巨乳体质 +5 淫髓）。',
+  },
+}
+
+export interface RoomModSpec {
+  id: RoomModId
+  name: string
+  cost: number
+  short: string
+  summary: string
+  ambience: string
+  sceneTags: string
+}
+
+export const ROOM_MODS: Record<RoomModId, RoomModSpec> = {
+  aphro_conservatory: {
+    id: 'aphro_conservatory',
+    name: '催情香雾温室',
+    cost: 18,
+    short: '每轮欲望+8（催情弱点快感+6）',
+    summary: '粉雾弥漫、甜腻催情花粉充斥整间温室；每回合固定欲望 +8，具催情弱点者额外快感 +6。',
+    ambience: '温室内粉雾弥漫，发光的催情花蕊不断吐出甜腻花粉，吸进一口便浑身燥热。',
+    sceneTags: 'pink fog, glowing pollen, conservatory',
+  },
+  milking_pasture: {
+    id: 'milking_pasture',
+    name: '深渊榨乳牧场',
+    cost: 22,
+    short: '胸开发×1.5 · 泌乳/胸≥3产髓+4',
+    summary: '满布温热吸乳管线与木制颈枷的牧场隔间；胸部开发经验 ×1.5，泌乳体质或胸部 ≥Lv3 每轮额外 +4 淫髓。',
+    ambience: '石室改建为挂满温热吸乳软管与挤奶托架的牧场栏位，空气里满是浓郁甜腥的温奶气息。',
+    sceneTags: 'milking machine, pasture stall, dripping milk',
+  },
+  mirror_gallery: {
+    id: 'mirror_gallery',
+    name: '公开羞辱镜厅',
+    cost: 20,
+    short: '加速破衣 · 动摇以上欲+6/快+5',
+    summary: '四面落地魔镜无死角映照全身丑态；加速破衣暴露，处于动摇及以上时每回合额外欲望 +6、快感 +5。',
+    ambience: '四壁与穹顶皆镶满高清魔镜，晶灯映照下连每一丝颤抖与腿根水痕都无死角放大在自己眼前。',
+    sceneTags: 'mirror room, reflections, crystal chandelier',
+  },
+  tentacle_nursery: {
+    id: 'tentacle_nursery',
+    name: '活体肉壁苗床',
+    cost: 24,
+    short: '触手/寄生强化 · 脱困减半',
+    summary: '四壁蠕动着温热肉褶与粘液菌毯；触手与寄生系装置命中强化，挣脱拘束难度翻倍。',
+    ambience: '石墙已被温热蠕动的活体肉壁与湿滑粘液菌毯覆盖，脚下一软便有暗红肉须顺着脚踝缠上来。',
+    sceneTags: 'fleshy walls, slime floor, organic tentacles',
+  },
+  hypno_sanctum: {
+    id: 'hypno_sanctum',
+    name: '常识改写圣堂',
+    cost: 26,
+    short: '加速改口 · 扣血减半转快感',
+    summary: '紫粉烛火与催眠魔纹阵持续侵蚀神智；达动摇后加速称呼堕落，生命值扣减减半并转化为快感。',
+    ambience: '地面刻满旋转微光的紫粉催眠魔纹，幽香烛火摇曳间让人常识麻木、把屈辱误认为理所应当的奉仕。',
+    sceneTags: 'glowing magic circle, hypnotic light, dark altar',
+  },
+  sensory_prison: {
+    id: 'sensory_prison',
+    name: '感官剥夺暗牢',
+    cost: 22,
+    short: '受击快感×1.35 · 蒂/尿/庭经验+50%',
+    summary: '彻底遮蔽视觉与声响的幽闭吊链暗牢；受击快感增量 ×1.35，阴蒂/尿道/后庭开发经验 +50%。',
+    ambience: '伸手不见五指的隔音暗牢里悬垂着冰冷吊链，失去视觉后每一丝风声与触碰都被放大到令人发疯。',
+    sceneTags: 'dark dungeon, hanging chains, blindfold',
+  },
+}
+
+const WARDEN_ROLE_SET = new Set<WardenRole>(['temptress', 'enforcer', 'livestock'])
+const ROOM_MOD_SET = new Set<RoomModId>(Object.keys(ROOM_MODS) as RoomModId[])
 
 export const CAGES: Record<CageKind, { label: string; holds: string; watch: string; enter: string }> = {
   cell: {
@@ -117,8 +215,12 @@ export interface CaptiveRecord {
   memory: AdventureMemory
   cage?: CageKind
   ledger?: string
-  /** 若派驻到迷宫某一层（1..depth）充当活体肉饵/展示架 */
+  /** 若派驻到迷宫某一层（1..depth）充当活体肉饵/展示架（与 wardenFloor 同步，向下兼容） */
   lureFloor?: number
+  /** 恶堕层主驻防楼层（1..depth，每层最多 1 人） */
+  wardenFloor?: number
+  /** 恶堕层主职责：惑心助教 | 拘束副官 | 产乳苗床 */
+  wardenRole?: WardenRole
 }
 
 export interface DungeonFloor {
@@ -128,6 +230,8 @@ export interface DungeonFloor {
   monsterIds: string[]
   /** 守在这一层的魔物：她在这层时它先出场 */
   guardId?: string
+  /** 第四阶段：深渊专属房间改造 */
+  roomMod?: RoomModId
 }
 
 export interface EncounterRecord { id: string; name: string; kind: 'trap' | 'monster'; intruder: string; floor: number; at: number }
@@ -196,6 +300,10 @@ export interface KeeperPromptContext {
   threat?: string
   bondNote?: string
   lureNote?: string
+  roomModNote?: string
+  roomModId?: RoomModId
+  roomSceneTags?: string
+  wardenAnchor?: { name: string; danbooruTags?: string; role: WardenRole } | null
   combos?: string
   phases?: Record<string, PhaseState>
   activeId?: string | null
@@ -341,6 +449,7 @@ function readFloors(value: unknown, depth: number, traps: KeeperTrap[], monsters
       trapIds: [...new Set(ids(row.trapIds))],
       monsterIds: [...new Set(ids(row.monsterIds))],
       guardId: typeof row.guardId === 'string' ? row.guardId : undefined,
+      ...(typeof row.roomMod === 'string' && ROOM_MOD_SET.has(row.roomMod as RoomModId) ? { roomMod: row.roomMod as RoomModId } : {}),
     }
   })
   const trapById = new Map(traps.map((trap) => [trap.id, trap]))
@@ -433,8 +542,12 @@ export function normalizeKeep(value: unknown): KeeperSave {
     const character = row.character
     if (!character || typeof character !== 'object' || typeof character.name !== 'string' || !character.name.trim()) return []
     if (!row.fate || !fates.has(row.fate)) return []
-    const lureFloor = row.fate !== 'defeated' && typeof row.lureFloor === 'number' && row.lureFloor >= 1 && row.lureFloor <= progress.depth
-      ? Math.floor(row.lureFloor)
+    const rawFloor = typeof row.wardenFloor === 'number' ? row.wardenFloor : row.lureFloor
+    const wardenFloor = row.fate !== 'defeated' && typeof rawFloor === 'number' && rawFloor >= 1 && rawFloor <= progress.depth
+      ? Math.floor(rawFloor)
+      : undefined
+    const wardenRole: WardenRole | undefined = wardenFloor
+      ? (typeof row.wardenRole === 'string' && WARDEN_ROLE_SET.has(row.wardenRole as WardenRole) ? row.wardenRole as WardenRole : 'livestock')
       : undefined
     return [{
       id: text(row.id, 80) || encounterId(character.name),
@@ -450,7 +563,7 @@ export function normalizeKeep(value: unknown): KeeperSave {
       memory: readMemory(row.memory),
       cage: cageKind(row.cage, row.fate),
       ledger: text(row.ledger, 800),
-      ...(lureFloor ? { lureFloor } : {}),
+      ...(wardenFloor ? { lureFloor: wardenFloor, wardenFloor, wardenRole } : {}),
     }]
   }) : []).slice(0, 40)
   const roster = (Array.isArray(raw.roster) ? raw.roster.flatMap((item) => {
@@ -597,17 +710,51 @@ export function floorRelay(save: KeeperSave, floor: number): string {
   return base && combos.length ? `${base}${combos.map((c) => `「${c.name}」${c.note}`).join('')}` : base
 }
 
+export function wardenOnFloor(save: KeeperSave, floor: number): CaptiveRecord | undefined {
+  return (save.collection ?? []).find((rec) => rec.fate !== 'defeated' && (rec.wardenFloor ?? rec.lureFloor) === floor)
+}
+
 export function lureOnFloor(save: KeeperSave, floor: number): CaptiveRecord | undefined {
-  return (save.collection ?? []).find((rec) => rec.fate !== 'defeated' && rec.lureFloor === floor)
+  return wardenOnFloor(save, floor)
+}
+
+export function roomModOnFloor(save: KeeperSave, floor: number): RoomModSpec | undefined {
+  const id = save.floors?.[floor - 1]?.roomMod
+  return id ? ROOM_MODS[id] : undefined
+}
+
+export function buyRoomMod(save: KeeperSave, floorIndex: number, modId: RoomModId | null): KeeperSave {
+  if (!save.floors || floorIndex < 0 || floorIndex >= save.floors.length) return save
+  const current = save.floors[floorIndex].roomMod
+  if (!modId) {
+    if (!current) return save
+    return {
+      ...save,
+      floors: save.floors.map((f, idx) => idx === floorIndex ? { ...f, roomMod: undefined } : f),
+    }
+  }
+  const spec = ROOM_MODS[modId]
+  if (!spec || current === modId || save.progress.essence < spec.cost) return save
+  return {
+    ...save,
+    progress: { ...save.progress, essence: save.progress.essence - spec.cost },
+    floors: save.floors.map((f, idx) => idx === floorIndex ? { ...f, roomMod: modId } : f),
+  }
+}
+
+export function wardenBondedWith(warden: CaptiveRecord | undefined, character: Character | null | undefined) {
+  if (!warden || !character?.bonds?.length) return undefined
+  return character.bonds.find((b) => b.name === warden.name)
 }
 
 export const LURE_BONUS = 0.15
 
-/** 这一层的总加成：连携（上限 60%）+ 主题契合 10% + 活体肉饵驻层 15% */
+/** 这一层的总加成：连携（上限 60%）+ 主题契合 10% + 恶堕层主（产乳苗床 +15% / 助教与副官 +10%） */
 export function floorBonus(save: KeeperSave, floor: number): { synergy: number; theme: number; lure: number; total: number } {
   const synergy = synergyBonus(floorSynergies(save, floor))
   const theme = floorThemed(save, floor).length ? THEME_BONUS : 0
-  const lure = lureOnFloor(save, floor) ? LURE_BONUS : 0
+  const warden = wardenOnFloor(save, floor)
+  const lure = warden ? ((warden.wardenRole ?? 'livestock') === 'livestock' ? LURE_BONUS : 0.1) : 0
   return { synergy, theme, lure, total: synergy + theme + lure }
 }
 
@@ -621,11 +768,33 @@ export function floorThemed(save: KeeperSave, floor: number): string[] {
   return themeMatch(`${layer.name} ${layer.ambience}`, texts)
 }
 
-export function triggerChance(save: KeeperSave, floor: number): number {
-  return floorThemed(save, floor).length ? THEME_TRIGGER : BASE_TRIGGER
+function floorHasTentacleOrParasite(save: KeeperSave, floor: number): boolean {
+  const layer = save.floors?.[floor - 1]
+  if (!layer) return false
+  const texts = [
+    ...layer.trapIds.map((id) => save.traps.find((t) => t.id === id)).filter(Boolean).map((t) => `${t!.name} ${t!.mechanism}`),
+    ...layer.monsterIds.map((id) => save.monsters.find((m) => m.id === id)).filter(Boolean).map((m) => `${m!.name} ${m!.behavior}`),
+  ]
+  return texts.some((txt) => {
+    const t = tagsOf(txt)
+    return t.includes('tentacle') || t.includes('parasite')
+  })
 }
 
-/** 往里赶时撞上哪一件：守层魔物权重 3 */
+export function triggerChance(save: KeeperSave, floor: number): number {
+  let chance = floorThemed(save, floor).length ? THEME_TRIGGER : BASE_TRIGGER
+  const warden = wardenOnFloor(save, floor)
+  if (warden?.wardenRole === 'enforcer') chance += 0.12
+  const mod = roomModOnFloor(save, floor)
+  if (mod?.id === 'tentacle_nursery' && floorHasTentacleOrParasite(save, floor)) chance += 0.12
+  return Math.min(0.95, chance)
+}
+
+export function wardenHitBonus(save: KeeperSave, floor: number): number {
+  return wardenOnFloor(save, floor)?.wardenRole === 'enforcer' ? 1 : 0
+}
+
+/** 往里赶时撞上哪一件：守层魔物权重 3；若有拘束副官驻守，初次受缚层数保底 Lv2 */
 export function rollPlacedDefense(save: KeeperSave, floor: number, random: () => number = Math.random): { encounter: Encounter; statuses: StatusEffect[] } | null {
   const placed = defensesOnFloor(save, floor)
   if (!placed.length || random() >= triggerChance(save, floor)) return null
@@ -636,7 +805,9 @@ export function rollPlacedDefense(save: KeeperSave, floor: number, random: () =>
   for (let i = 0; i < placed.length; i++) { roll -= weights[i]; if (roll < 0) { pick = placed[i]; break } }
   const trap = pick.kind === 'trap' ? save.traps.find((t) => t.id === pick.id) : undefined
   const monster = pick.kind === 'monster' ? save.monsters.find((m) => m.id === pick.id) : undefined
-  const restraint = trap ? trapRestraint(trap) : (monster && ((monster.level ?? 1) >= 3 || monster.mutations?.includes('bind_tendril')) ? 3 : 2)
+  const baseRestraint = trap ? trapRestraint(trap) : (monster && ((monster.level ?? 1) >= 3 || monster.mutations?.includes('bind_tendril')) ? 3 : 2)
+  const enforcer = wardenOnFloor(save, floor)?.wardenRole === 'enforcer'
+  const restraint = enforcer ? Math.min(3, Math.max(2, baseRestraint + (baseRestraint < 2 ? 1 : 0))) : baseRestraint
   return {
     encounter: { id: encounterId(pick.id), name: pick.name, kind: pick.kind, summary: pick.summary.slice(0, 180), restraint },
     statuses: trap ? trapStatuses(trap) : [],
@@ -696,20 +867,28 @@ export function levelUpMonster(save: KeeperSave, id: string, mutationId: string)
   }
 }
 
-/** 将收藏室里的俘虏挂到某一层当活体展示肉饵（每层最多 1 人；传 undefined 收回收藏室）。 */
-export function setCaptiveLureFloor(save: KeeperSave, recordId: string, floor?: number): KeeperSave {
+/** 任命收藏室俘虏为某一层的恶堕层主并指定职责（每层最多 1 人；传 undefined 收回收藏室）。 */
+export function setCaptiveWarden(save: KeeperSave, recordId: string, floor?: number, role: WardenRole = 'livestock'): KeeperSave {
   if (floor != null && (floor < 1 || floor > save.progress.depth)) return save
+  const validRole: WardenRole = WARDEN_ROLE_SET.has(role) ? role : 'livestock'
   return {
     ...save,
     collection: save.collection.map((rec) => {
       if (rec.id === recordId && rec.fate !== 'defeated') {
         const next = { ...rec }
-        if (floor) next.lureFloor = floor
-        else delete next.lureFloor
+        if (floor) {
+          next.wardenFloor = floor
+          next.lureFloor = floor
+          next.wardenRole = validRole
+        } else {
+          delete next.wardenFloor
+          delete next.lureFloor
+          delete next.wardenRole
+        }
         return next
       }
-      if (floor && rec.lureFloor === floor) {
-        const { lureFloor: _drop, ...rest } = rec
+      if (floor && (rec.wardenFloor === floor || rec.lureFloor === floor)) {
+        const { lureFloor: _l, wardenFloor: _w, wardenRole: _r, ...rest } = rec
         return rest
       }
       return rec
@@ -717,22 +896,161 @@ export function setCaptiveLureFloor(save: KeeperSave, recordId: string, floor?: 
   }
 }
 
-export function lurePromptLine(save: KeeperSave, floor: number, activeName?: string): string {
-  const lure = lureOnFloor(save, floor)
-  if (!lure || lure.name === activeName) return ''
-  const state = lure.fate === 'broken' ? '已被彻底玩坏、眼神失焦地淌着体液' : '已被驯服收押、羞耻地敞着身体'
-  return `【本层活体肉饵·${lure.name}】这一层显眼处公开悬挂展示着早先陷落的「${lure.name}」（${state}），诱引魔物与机关气味。写出闯入者路过或受困时亲眼目睹${lure.name}惨状的心理震动、兔死狐悲或羞耻动摇（不写${lure.name}喧宾夺主抢走本回合主戏份）。`
+/** 向下兼容旧接口：默认按产乳苗床（livestock）派驻。 */
+export function setCaptiveLureFloor(save: KeeperSave, recordId: string, floor?: number): KeeperSave {
+  return setCaptiveWarden(save, recordId, floor, 'livestock')
 }
 
-/** 迷宫每推进 1 回合，收藏室特殊囚笼中的俘虏在后台自动产出被动淫髓并记下动态。 */
+export function lurePromptLine(save: KeeperSave, floor: number, activeCharacter?: Character | string): string {
+  const activeName = typeof activeCharacter === 'string' ? activeCharacter : activeCharacter?.name
+  const activeObj = typeof activeCharacter === 'object' ? activeCharacter : undefined
+  const warden = wardenOnFloor(save, floor)
+  if (!warden || warden.name === activeName) return ''
+  const role: WardenRole = warden.wardenRole ?? 'livestock'
+  const state = warden.fate === 'broken' ? '已被彻底玩坏、眼神失焦地淌着体液' : '已被驯服收押、顺从地敞着丰满身体'
+  const selfBroken = DK_TERMS[warden.name]?.self?.[3] || '奴家'
+  const speechHint = warden.character.speech ? `（口癖参考：${warden.character.speech.replace(/\s+/g, ' ').slice(0, 80)}；恶堕自称：「${selfBroken}」）` : `（恶堕自称：「${selfBroken}」）`
+
+  let roleBlock: string
+  if (role === 'temptress') {
+    roleBlock = `【本层恶堕层主·${warden.name}（惑心助教）】早先陷落的「${warden.name}」（${state}）现作为本层惑心助教侍立廊道${speechHint}。写出她主动贴近闯入者耳畔吐气劝诱、当面抚弄自身敏感处示范侍奉城主的快感，瓦解闯入者的心理防线（她作为助教配角出镜，主受虐焦点仍是闯入者）。`
+  } else if (role === 'enforcer') {
+    roleBlock = `【本层恶堕层主·${warden.name}（拘束副官）】早先陷落的「${warden.name}」（${state}）现作为本层拘束副官镇守要道${speechHint}。写出她亲手从身后架住闯入者双臂、按死腰胯封住退路，协助本层机关或魔物精准侵犯闯入者的死穴（主受虐焦点仍是闯入者）。`
+  } else {
+    roleBlock = `【本层活体肉饵·${warden.name}】这一层显眼处公开悬挂展示着早先陷落并化作产乳苗床的「${warden.name}」（${state}），胸前乳汁滴落诱引魔物与机关气味。写出闯入者路过或受困时亲眼目睹${warden.name}沉沦姿态的心理震动、兔死狐悲或羞耻动摇（不写${warden.name}喧宾夺主抢走本回合主戏份）。`
+  }
+
+  const bond = wardenBondedWith(warden, activeObj)
+  if (!bond) return roleBlock
+  return `${roleBlock}\n【⚡宿命羁绊暴击·${warden.name}（${bond.relation}）】${bond.captiveLine} 驻守本层的恶堕层主正是她的${bond.relation}「${warden.name}」！必须重点写出熟人当面以淫靡恶堕姿态现身劝降或亲手按住她助纣为虐带来的双倍羞耻冲击，并写至少 1 句${warden.name}带着原作口癖与恶堕自称「${selfBroken}」对闯入者说的劝诱台词！`
+}
+
+export function roomModPromptLine(save: KeeperSave, floor: number): string {
+  const mod = roomModOnFloor(save, floor)
+  if (!mod) return ''
+  return `【本层专属改造·${mod.name}】${mod.ambience}（环境规则：${mod.summary}）正文环境与身体反应请自然融入这一改造特征。`
+}
+
+function addScaledExp(dev: Character['bodyDevelopment'], beforeDev: Character['bodyDevelopment'] | undefined, part: BodyPart, mult: number): Character['bodyDevelopment'] {
+  const curLv = dev[part] ?? 0
+  if (curLv >= 5 || mult <= 1) return dev
+  const bLv = beforeDev?.[part] ?? 0
+  const bExp = beforeDev?.exp?.[part] ?? 0
+  const aExp = dev.exp?.[part] ?? 0
+  const gained = (curLv - bLv) * 100 + (aExp - bExp)
+  if (gained <= 0) return dev
+  const extra = Math.round(gained * (mult - 1))
+  let total = aExp + extra
+  let lv = curLv
+  while (lv < 5 && total >= 100) {
+    total -= 100
+    lv += 1
+  }
+  return {
+    ...dev,
+    [part]: lv,
+    exp: { ...(dev.exp ?? {}), [part]: lv >= 5 ? 0 : total },
+  }
+}
+
+/** 回合结算时统一结算当前楼层的「恶堕层主职责 + 宿命羁绊暴击 + 6 种专属房间改造」数值与产髓效果。 */
+export function settleFloorEnvironment(
+  save: KeeperSave,
+  before: Character,
+  after: Character,
+  floor = after.floor ?? before.floor ?? 1,
+): { character: Character; extraEssence: number; notes: string[] } {
+  let next: Character = {
+    ...after,
+    bodyDevelopment: { ...after.bodyDevelopment, exp: { ...(after.bodyDevelopment?.exp ?? {}) } },
+  }
+  let extraEssence = 0
+  const notes: string[] = []
+  const clamp100 = (n: number) => Math.max(0, Math.min(100, Math.round(n)))
+
+  const warden = wardenOnFloor(save, floor)
+  if (warden && warden.name !== next.name) {
+    const role = warden.wardenRole ?? 'livestock'
+    if (role === 'temptress') {
+      next.desire = clamp100((next.desire ?? 0) + 8)
+      notes.push(`惑心助教「${warden.name}」劝诱（欲望 +8）`)
+    }
+    const bond = wardenBondedWith(warden, next)
+    const metKey = `${floor}:${warden.name}`
+    if (bond && !(next.metWardens ?? []).includes(metKey)) {
+      next.desire = clamp100((next.desire ?? 0) + 15)
+      next.pleasure = clamp100((next.pleasure ?? 0) + 10)
+      next.metWardens = [...(next.metWardens ?? []), metKey]
+      notes.push(`⚡宿命羁绊冲击：目睹「${warden.name}」恶堕驻防（欲望 +15 / 快感 +10）`)
+    }
+  }
+
+  const mod = roomModOnFloor(save, floor)
+  if (mod) {
+    if (mod.id === 'aphro_conservatory') {
+      next.desire = clamp100((next.desire ?? 0) + 8)
+      if (next.weakTags?.includes('aphro')) {
+        next.pleasure = clamp100((next.pleasure ?? 0) + 6)
+      }
+      notes.push(`催情香雾温室生效`)
+    } else if (mod.id === 'milking_pasture') {
+      next.bodyDevelopment = addScaledExp(next.bodyDevelopment, before.bodyDevelopment, 'breast', 1.5)
+      const isMilk = next.race === 'tauren' || (next.bodyDevelopment.breast ?? 0) >= 3 || /娜露梅亚|樫野|信浓|嘉列翁/.test(next.name)
+      if (isMilk) {
+        extraEssence += 4
+        notes.push(`深渊榨乳牧场额外榨取 +4 淫髓`)
+      }
+    } else if (mod.id === 'mirror_gallery') {
+      const cTier = corruptTierOf(corruptionOf(next))
+      if (cTier >= 1) {
+        next.desire = clamp100((next.desire ?? 0) + 6)
+        next.pleasure = clamp100((next.pleasure ?? 0) + 5)
+        notes.push(`公开羞辱镜厅倒影刺激（欲望 +6 / 快感 +5）`)
+      }
+    } else if (mod.id === 'hypno_sanctum') {
+      const hpDrop = (before.hp ?? 100) - (next.hp ?? before.hp ?? 100)
+      if (hpDrop > 0) {
+        const prevented = Math.ceil(hpDrop / 2)
+        next.hp = Math.min(next.maxHp ?? 100, (next.hp ?? 0) + prevented)
+        next.pleasure = clamp100((next.pleasure ?? 0) + prevented)
+      }
+      if (corruptTierOf(corruptionOf(next)) >= 1) {
+        next.terms = {
+          ...(next.terms ?? {}),
+          corruptionBonus: Math.min(100, (next.terms?.corruptionBonus ?? 0) + 6),
+          itemUntil: Math.max(next.terms?.itemUntil ?? 0, (next.turnCount ?? 0) + 2),
+          itemLabel: next.terms?.itemLabel || '圣堂催眠',
+        }
+      }
+    } else if (mod.id === 'sensory_prison') {
+      const pDelta = (next.pleasure ?? 0) - (before.pleasure ?? 0)
+      if (pDelta > 0) {
+        next.pleasure = clamp100((before.pleasure ?? 0) + Math.round(pDelta * 1.35))
+      }
+      for (const p of ['clitoris', 'urethra', 'anus'] as BodyPart[]) {
+        next.bodyDevelopment = addScaledExp(next.bodyDevelopment, before.bodyDevelopment, p, 1.5)
+      }
+    }
+  }
+
+  return { character: next, extraEssence, notes }
+}
+
+/** 迷宫每推进 1 回合，驻防层主与收藏室特殊囚笼中的俘虏在后台自动产出被动淫髓并记下动态。 */
 export function tickCollectionPassive(save: KeeperSave): { save: KeeperSave; gained: number; notes: string[] } {
   let gained = 0
   const notes: string[] = []
   for (const rec of save.collection ?? []) {
     if (rec.fate !== 'kept' && rec.fate !== 'broken') continue
-    if (rec.lureFloor) {
-      gained += 1
-      notes.push(`第${rec.lureFloor}层肉饵「${rec.name}」散发催情气息（淫髓 +1）`)
+    const wFloor = rec.wardenFloor ?? rec.lureFloor
+    if (wFloor) {
+      const role = rec.wardenRole ?? 'livestock'
+      const breastLv = rec.character.bodyDevelopment?.breast ?? 0
+      const lactates = rec.race === 'tauren' || breastLv >= 2 || /娜露梅亚|樫野|信浓|嘉列翁/.test(rec.name)
+      const yieldAmt = role === 'livestock' ? (lactates ? 5 : 3) : 2
+      gained += yieldAmt
+      const roleLabel = WARDEN_ROLES[role].label
+      notes.push(`第${wFloor}层${roleLabel}「${rec.name}」驻防献奉（淫髓 +${yieldAmt}）`)
       continue
     }
     const cage = rec.cage ?? 'cell'
@@ -807,6 +1125,8 @@ export function keeperPromptContext(save: KeeperSave, recentAssistant: string[] 
   const floor = active?.character.floor ?? 1
   const encounter = active?.character.encounter
   const trap = encounter ? save.traps.find((t) => t.id === encounter.id) : undefined
+  const warden = wardenOnFloor(save, floor)
+  const roomMod = roomModOnFloor(save, floor)
   return {
     opening: save.brief?.opening ?? null,
     defenseName: save.brief?.defenseName,
@@ -825,16 +1145,28 @@ export function keeperPromptContext(save: KeeperSave, recentAssistant: string[] 
     trapInfo: Object.fromEntries(save.traps.map((t) => [t.id, { name: t.name, habit: trapHabit(t), escalate: trapSheet(t).escalate, mechanism: t.mechanism, prose: t.prose, category: trapCategory(t), level: t.level ?? 1 }])),
     threat: threatPromptLine(save.campaign ?? emptyCampaign(), isRaidMember(active?.character.name ?? '')),
     bondNote: bondPromptLine(save, active?.character),
-    lureNote: lurePromptLine(save, floor, active?.character.name),
+    lureNote: lurePromptLine(save, floor, active?.character),
+    roomModNote: roomModPromptLine(save, floor),
+    roomModId: roomMod?.id,
+    roomSceneTags: roomMod?.sceneTags,
+    wardenAnchor: warden && warden.name !== active?.character.name
+      ? { name: warden.name, danbooruTags: warden.character.danbooruTags, role: warden.wardenRole ?? 'livestock' }
+      : null,
   }
 }
 
 export type SceneMode = 'train' | 'explore'
 
+export function isCharacterEngaged(character?: Pick<Character, 'encounter' | 'pleasure' | 'desire'> | null): boolean {
+  if (!character) return false
+  return Boolean(character.encounter) || (character.pleasure ?? 0) >= 25 || (character.desire ?? 0) >= 35
+}
+
 /** Shared labels for the scene screen. Training stays in the cage. Everything else is exploration. */
 export function sceneChrome(
   brief: Pick<KeeperPromptContext, 'return' | 'defenseName'> | null | undefined,
   floor = 1,
+  engaged = false,
 ): {
   mode: SceneMode
   tab: string
@@ -852,9 +1184,9 @@ export function sceneChrome(
       mode: 'train',
       tab: '调教',
       start: '开始这一轮',
-      placeholder: '写下这一轮的拷问...',
+      placeholder: '顺着当前姿势继续加码，或换个部位折磨...',
       backTitle: '回到城主厅，这一轮会留着',
-      optionLabels: ['加码', '换部位', '停手看', '换一种'],
+      optionLabels: ['加码', '并发/换处', '寸止/停看', '变姿/换招'],
       placeLabel: cage,
       placeDetail: '这一轮 · 她出不去',
       toolLabel: '随机拷问',
@@ -864,9 +1196,9 @@ export function sceneChrome(
     mode: 'explore',
     tab: '探索',
     start: brief?.return === 'recall' ? '看她出现' : '看她进来',
-    placeholder: '看她，或把她往前赶...',
+    placeholder: engaged ? '顺着当前体位继续深入，或下达新命令...' : '看她，或把她往前赶...',
     backTitle: '回到城主厅，这场探索会留着',
-    optionLabels: ['驱赶', '观察', '布置', '收手'],
+    optionLabels: engaged ? ['顺势深入', '双管齐下', '变姿/接力', '寸止/逼问'] : ['驱赶', '观察', '布置', '收手'],
     placeLabel: `第 ${floor} 层`,
     placeDetail: '往里赶才会撞上布置',
     toolLabel: '随机拷问',

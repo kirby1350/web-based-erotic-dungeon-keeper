@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { RACE_INFO, type AppSettings } from '@/lib/types'
-import { CAGES, FATE_LABEL, appendRecall, cageKind, collectionActions, collectionNeedsSlot, pickDiscardScene, planReturn, setCaptiveLureFloor, stampBrand, type CageKind, type CaptiveRecord, type CollectionAction, type KeeperSave, type KeeperTrap } from '@/lib/keeper'
+import { CAGES, FATE_LABEL, WARDEN_ROLES, appendRecall, cageKind, collectionActions, collectionNeedsSlot, pickDiscardScene, planReturn, setCaptiveWarden, stampBrand, type CageKind, type CaptiveRecord, type CollectionAction, type KeeperSave, type KeeperTrap, type WardenRole } from '@/lib/keeper'
 import { CharacterProfile, captiveHistory } from '@/components/character-profile'
 import { StatePortrait } from '@/components/state-portrait'
 import { dkTermsLine } from '@/lib/terms-dk'
@@ -16,7 +16,7 @@ interface KeeperCollectionProps {
   settings: AppSettings
   blocked: boolean
   onBringBack: (record: CaptiveRecord, line: string, planned: NonNullable<ReturnType<typeof planReturn>>) => void
-  onUpdate: (record: CaptiveRecord, patch: Partial<Pick<CaptiveRecord, 'fate' | 'character' | 'recall' | 'cage' | 'ledger' | 'lureFloor'>>) => void
+  onUpdate: (record: CaptiveRecord, patch: Partial<Pick<CaptiveRecord, 'fate' | 'character' | 'recall' | 'cage' | 'ledger' | 'lureFloor' | 'wardenFloor' | 'wardenRole'>>) => void
   onKeep?: (keep: KeeperSave) => void
   onBack: () => void
 }
@@ -31,9 +31,13 @@ const CAGE_ACTIVE_STYLE: Record<CageKind, string> = {
 
 function passiveYieldNote(record: CaptiveRecord): string {
   if (record.fate !== 'kept' && record.fate !== 'broken') return ''
-  if (record.lureFloor) return `派驻第 ${record.lureFloor} 层充当活体肉饵 · 本层淫髓 +15%，每探索 1 轮额外 +1 淫髓`
+  const wFloor = record.wardenFloor ?? record.lureFloor
+  if (wFloor) {
+    const role = record.wardenRole ?? 'livestock'
+    return `👑 驻守第 ${wFloor} 层 · ${WARDEN_ROLES[role].label}：${WARDEN_ROLES[role].desc}`
+  }
   const cage = record.cage ?? 'cell'
-  if (cage === 'cell') return '普通地牢：静置收押（更换特殊囚笼或派驻迷宫可在探索时自动产出淫髓）'
+  if (cage === 'cell') return '普通地牢：静置收押（更换特殊囚笼或任命为恶堕层主可在探索时自动产出淫髓）'
   const isCow = record.race === 'tauren' || (record.character.bodyDevelopment?.breast ?? 0) >= 2
   const amt = cage === 'breeding' ? 2 : cage === 'ranch' ? (isCow ? 2 : 1) : 1
   return `${CAGES[cage].label}运转中 · 迷宫每推进 1 轮后台自动榨取 +${amt} 淫髓`
@@ -67,13 +71,13 @@ export function KeeperCollection({ keep, settings, blocked, onBringBack, onUpdat
       }),
       onConfirm: (text) => {
         if (action.effect === 'release') {
-          onUpdate(record, { fate: 'defeated', character: record.character, recall: appendRecall(record.recall, text), lureFloor: undefined })
+          onUpdate(record, { fate: 'defeated', character: record.character, recall: appendRecall(record.recall, text), lureFloor: undefined, wardenFloor: undefined, wardenRole: undefined })
           return
         }
         if (action.effect === 'discard') {
           if (!scene) return
           const character = stampBrand(record.character, scene.label, text)
-          onUpdate(record, { fate: 'defeated', character, recall: appendRecall(record.recall, `${scene.label}。${text}`), lureFloor: undefined })
+          onUpdate(record, { fate: 'defeated', character, recall: appendRecall(record.recall, `${scene.label}。${text}`), lureFloor: undefined, wardenFloor: undefined, wardenRole: undefined })
           return
         }
         if (action.effect === 'watch' || action.effect === 'train') return
@@ -182,20 +186,47 @@ export function KeeperCollection({ keep, settings, blocked, onBringBack, onUpdat
                     </div>
                     <p className="text-[11px] text-amber-200/85">{passiveYieldNote(record)}</p>
                     {onKeep && (
-                      <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <span>迷宫派驻：</span>
-                        <select
-                          aria-label={`${record.name}迷宫派驻`}
-                          value={record.lureFloor ?? ''}
-                          onChange={(e) => onKeep(setCaptiveLureFloor(keep, record.id, e.target.value ? Number(e.target.value) : undefined))}
-                          className="rounded border border-border bg-secondary px-2 py-0.5 text-[11px] text-foreground"
-                        >
-                          <option value="">留在收藏室囚笼</option>
-                          {keep.floors.slice(0, keep.progress.depth).map((f, idx) => (
-                            <option key={idx} value={idx + 1}>挂在第 {idx + 1} 层「{f.name}」当活体肉饵（+15% 淫髓）</option>
-                          ))}
-                        </select>
-                      </label>
+                      <div className="space-y-1.5 pt-0.5" data-testid={`warden-assign-${record.id}`}>
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <span className="text-fuchsia-200/90 font-medium">任命层主：</span>
+                          <select
+                            aria-label={`${record.name}任命层主`}
+                            value={record.wardenFloor ?? record.lureFloor ?? ''}
+                            onChange={(e) => {
+                              const nextFloor = e.target.value ? Number(e.target.value) : undefined
+                              onKeep(setCaptiveWarden(keep, record.id, nextFloor, record.wardenRole ?? 'livestock'))
+                            }}
+                            className="rounded border border-border bg-secondary px-2 py-0.5 text-[11px] text-foreground"
+                          >
+                            <option value="">留在收藏室囚笼</option>
+                            {keep.floors.slice(0, keep.progress.depth).map((f, idx) => (
+                              <option key={idx} value={idx + 1}>驻守第 {idx + 1} 层「{f.name}」</option>
+                            ))}
+                          </select>
+                        </label>
+                        {(record.wardenFloor ?? record.lureFloor) && (
+                          <div className="flex flex-wrap gap-1" role="group" aria-label={`${record.name}层主职责`}>
+                            {(Object.keys(WARDEN_ROLES) as WardenRole[]).map((roleKey) => {
+                              const activeRole = (record.wardenRole ?? 'livestock') === roleKey
+                              return (
+                                <button
+                                  key={roleKey}
+                                  type="button"
+                                  onClick={() => onKeep(setCaptiveWarden(keep, record.id, record.wardenFloor ?? record.lureFloor, roleKey))}
+                                  title={WARDEN_ROLES[roleKey].desc}
+                                  className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
+                                    activeRole
+                                      ? 'border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-100 font-bold'
+                                      : 'border-border text-muted-foreground hover:border-fuchsia-400/40'
+                                  }`}
+                                >
+                                  {WARDEN_ROLES[roleKey].label} · {WARDEN_ROLES[roleKey].short}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}

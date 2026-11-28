@@ -102,6 +102,7 @@ export function ImagePanel({ settings, character, pendingScene, onSceneHandled }
         : provider === 'tensorart'
           ? resolveImagePromptFamily(TENSORART_MODELS[settings.tensorartModel] ?? TENSORART_MODELS['wai_nsfw_v16'])
           : resolveImagePromptFamily(IMAGE_MODELS[settings.imageModel] ?? IMAGE_MODELS['tsubaki_v3'])
+      const ctx = keeperPromptContext(getKeep())
       // Appearance anchor stays first. Scene tags follow. Quality words depend on the backend.
       const { prompt: finalPrompt, negative } = buildImagePrompt({
         scene: prompt,
@@ -109,6 +110,8 @@ export function ImagePanel({ settings, character, pendingScene, onSceneHandled }
         extraTags: [presetTags, styleTags, customTags],
         family,
         memory: getSession()?.memory,
+        warden: ctx.wardenAnchor,
+        roomSceneTags: ctx.roomSceneTags,
       })
       let imageUrls: string[]
 

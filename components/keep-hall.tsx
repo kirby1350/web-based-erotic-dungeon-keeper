@@ -2,7 +2,8 @@
 
 import { Bug, DoorOpen, Flame, Layers, Lock, Settings, Sparkles, Swords, type LucideIcon } from 'lucide-react'
 import { RACE_INFO } from '@/lib/types'
-import { buyUpgrade, lureOnFloor, quickStarterSetup, upgradeCost, type IntruderFate, type KeeperSave, type UpgradeKey } from '@/lib/keeper'
+import { buyUpgrade, quickStarterSetup, roomModOnFloor, upgradeCost, WARDEN_ROLES, wardenBondedWith, wardenOnFloor, type IntruderFate, type KeeperSave, type UpgradeKey } from '@/lib/keeper'
+import { playEssenceChime } from '@/lib/sound-fx'
 import { FateActions } from '@/components/fate-actions'
 import { StatePortrait } from '@/components/state-portrait'
 
@@ -76,7 +77,11 @@ export function KeepHall({ keep, onKeep, onEnter, onResume, onSettle, onOpenTrap
                 key={item.key}
                 type="button"
                 disabled={!affordable}
-                onClick={() => onKeep(buyUpgrade(keep, item.key))}
+                onClick={() => {
+                  const next = buyUpgrade(keep, item.key)
+                  if (next !== keep) playEssenceChime()
+                  onKeep(next)
+                }}
                 className={`rounded-xl border bg-card p-3 text-left transition-all ${
                   affordable
                     ? 'border-primary/55 shadow-[0_0_14px_rgba(234,179,8,0.14)] hover:border-primary hover:bg-primary/5'
@@ -216,21 +221,35 @@ function DungeonOverview({ keep }: { keep: KeeperSave }) {
             const here = keep.roster.filter((r) => (r.character.floor ?? 1) === i + 1)
             const traps = floor.trapIds.map((id) => keep.traps.find((t) => t.id === id)?.name).filter(Boolean)
             const monsters = floor.monsterIds.map((id) => keep.monsters.find((m) => m.id === id)?.name).filter(Boolean)
-            const lure = lureOnFloor(keep, i + 1)
+            const warden = wardenOnFloor(keep, i + 1)
+            const roomMod = roomModOnFloor(keep, i + 1)
+            const activeChar = keep.roster.find((r) => r.id === keep.activeId)?.character ?? keep.roster[0]?.character
+            const bonded = Boolean(wardenBondedWith(warden, activeChar))
             return (
               <li key={i} className="rounded-md border border-border px-2 py-1.5">
                 <div className="flex items-center gap-1.5 text-[11px]">
                   <span className="text-primary tabular-nums">{i + 1}</span>
                   <span className="font-bold truncate">{floor.name}</span>
+                  {roomMod && (
+                    <span className="rounded border border-purple-400/40 bg-purple-500/15 px-1.5 py-0.2 text-[9px] text-purple-200 truncate" title={roomMod.summary}>
+                      {roomMod.name}
+                    </span>
+                  )}
                   <span className="ml-auto flex -space-x-1">
                     {here.map((r) => <StatePortrait key={r.id} character={r.character} variant="avatar" className="w-5 h-5 rounded-full border border-background" />)}
                   </span>
                 </div>
-                {(traps.length > 0 || monsters.length > 0 || lure) ? (
-                  <div className="mt-1 flex flex-wrap gap-1">
+                {(traps.length > 0 || monsters.length > 0 || warden) ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
                     {traps.map((n) => <span key={`t-${n}`} className="inline-flex items-center gap-0.5 text-[10px] text-amber-200/90"><Swords className="w-2.5 h-2.5" />{n}</span>)}
                     {monsters.map((n) => <span key={`m-${n}`} className="inline-flex items-center gap-0.5 text-[10px] text-rose-200/90"><Bug className="w-2.5 h-2.5" />{n}</span>)}
-                    {lure && <span className="inline-flex items-center gap-0.5 text-[10px] text-fuchsia-300">⛓ 肉饵·{lure.name}</span>}
+                    {warden && (
+                      <span className="inline-flex items-center gap-1 text-[10px] text-fuchsia-200 bg-fuchsia-500/10 border border-fuchsia-400/30 rounded-full px-1.5 py-0.2">
+                        <StatePortrait character={warden.character} variant="avatar" className="w-3.5 h-3.5 rounded-full" />
+                        <span>{WARDEN_ROLES[warden.wardenRole ?? 'livestock'].label}·{warden.name}</span>
+                        {bonded && <span className="text-amber-300 font-bold">⚡宿命羁绊</span>}
+                      </span>
+                    )}
                   </div>
                 ) : <p className="mt-0.5 text-[10px] text-muted-foreground/60">尚未设防</p>}
               </li>

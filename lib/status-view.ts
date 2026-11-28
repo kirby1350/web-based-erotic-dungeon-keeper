@@ -1,6 +1,6 @@
 // 场景右栏的状态视图：堕落档进度、生效中的陷阱魔物、回合间的数值变化日志。只读，不改存档。
 import type { BodyPart, Character } from '@/lib/types'
-import type { KeeperSave } from '@/lib/keeper'
+import { ROOM_MODS, WARDEN_ROLES, wardenBondedWith, wardenOnFloor, type KeeperSave } from '@/lib/keeper'
 import { newlyUnlockedDevTraits } from '@/lib/body-development'
 import { CORRUPT_TIERS, corruptTierOf } from '@/lib/terms'
 import { corruptionOf, crestFromScene } from '@/lib/terms-dk'
@@ -19,15 +19,42 @@ export function corruptionView(c: Character): { score: number; tier: number; lab
   return { score, tier, label: CORRUPT_TIERS[tier], toNext: tier >= 3 ? 100 : Math.round(((score - lo) / (hi - lo)) * 100), nextAt: tier >= 3 ? null : hi }
 }
 
-export interface ActiveDefense { name: string; kind: 'trap' | 'monster'; summary: string; engaged: boolean }
+export interface ActiveDefense {
+  name: string
+  kind: 'trap' | 'monster' | 'room' | 'warden'
+  summary: string
+  engaged: boolean
+  roleLabel?: string
+  bonded?: boolean
+  wardenChar?: Character
+}
 
-/** 她所在那层布置的陷阱/魔物，加上正缠着她的那一件（engaged） */
+/** 她所在那层布置的陷阱/魔物/专属改造/驻防层主，加上正缠着她的那一件（engaged） */
 export function activeDefenses(c: Character, keep: KeeperSave | null): ActiveDefense[] {
   const out: ActiveDefense[] = []
   const enc = c.encounter
+  const floorNum = c.floor ?? 1
   if (enc && (enc.restraint ?? 1) > 0) out.push({ name: enc.name, kind: enc.kind, summary: enc.summary, engaged: true })
-  const floor = keep?.floors[(c.floor ?? 1) - 1]
+  const floor = keep?.floors[floorNum - 1]
   if (floor && keep) {
+    if (floor.roomMod && ROOM_MODS[floor.roomMod]) {
+      const mod = ROOM_MODS[floor.roomMod]
+      out.push({ name: mod.name, kind: 'room', summary: mod.summary, engaged: false, roleLabel: mod.short })
+    }
+    const warden = wardenOnFloor(keep, floorNum)
+    if (warden && warden.name !== c.name) {
+      const role = warden.wardenRole ?? 'livestock'
+      const bonded = Boolean(wardenBondedWith(warden, c))
+      out.push({
+        name: warden.name,
+        kind: 'warden',
+        summary: WARDEN_ROLES[role].desc,
+        engaged: false,
+        roleLabel: WARDEN_ROLES[role].label,
+        bonded,
+        wardenChar: { ...warden.character, pleasure: warden.pleasure, desire: warden.desire },
+      })
+    }
     for (const id of floor.trapIds) { const t = keep.traps.find((x) => x.id === id); if (t && t.name !== enc?.name) out.push({ name: t.name, kind: 'trap', summary: t.mechanism, engaged: false }) }
     for (const id of floor.monsterIds) { const m = keep.monsters.find((x) => x.id === id); if (m && m.name !== enc?.name) out.push({ name: m.name, kind: 'monster', summary: m.behavior, engaged: false }) }
   }
@@ -67,6 +94,13 @@ export function statusChanges(before: Character, after: Character): string[] {
   for (const trait of newlyUnlockedDevTraits(before.bodyDevelopment, after.bodyDevelopment)) out.push(`觉醒「${trait.title}」`)
   const ta = corruptTierOf(corruptionOf(before)), tb = corruptTierOf(corruptionOf(after))
   if (ta !== tb) out.push(`堕落 ${CORRUPT_TIERS[ta]}→${CORRUPT_TIERS[tb]}`)
+  const wasMet = new Set(before.metWardens ?? [])
+  for (const m of after.metWardens ?? []) {
+    if (!wasMet.has(m)) {
+      const wName = m.includes(':') ? m.split(':').slice(1).join(':') : m
+      out.push(`目睹「${wName}」恶堕驻防`)
+    }
+  }
   for (const b of after.brands ?? []) if (!(before.brands ?? []).includes(b)) out.push(`烙印「${b}」`)
   const was = new Set((before.statusEffects ?? []).map((s) => s.id))
   for (const s of after.statusEffects ?? []) if (!was.has(s.id)) out.push(`陷入「${s.title}」`)

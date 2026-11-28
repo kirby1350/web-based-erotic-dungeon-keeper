@@ -223,5 +223,84 @@ assert.ok(T.weakParts({ sexual: '死穴是乳头，一碰就软', otherDescripti
   assert.equal(C.raidRemaining(baited).some((m) => m.name === RAID_PARTY[0].name), true)
   const plainRelease = C.recordFate(camp, RAID_PARTY[0].name, 'defeated')
   assert.equal(plainRelease.status, 'defeat')
+
+  // --- 第四阶段：恶堕层主三职责、宿命羁绊暴击、双人生图联动、6 种专属房间改造 ---
+  const { buildImagePrompt } = load('@/lib/prompts')
+  const S = load('@/lib/status-view')
+  let p4 = K.emptyKeep()
+  p4.progress.essence = 200
+  // 旧档 lureFloor 自动迁移为 wardenFloor + livestock
+  const legacyLure = K.normalizeKeep({
+    collection: [{ id: 'old_lure', name: '樫野', race: 'tauren', fate: 'kept', lureFloor: 2, character: kashino, savedAt: 1, recall: '', memory: { version: 1, entries: [] } }],
+  })
+  assert.equal(legacyLure.collection[0].wardenFloor, 2)
+  assert.equal(legacyLure.collection[0].wardenRole, 'livestock')
+  // livestock 泌乳体质产髓 +5/轮
+  const livestockTick = K.tickCollectionPassive(legacyLure)
+  assert.equal(livestockTick.gained, 5, 'lactating livestock warden yields +5 essence')
+
+  // 拘束副官 enforcer：触发率提升 + 命中加成 +1 + 初次拘束保底 >= 2
+  p4.collection = [
+    { id: 'w_atago', name: '爱宕', race: 'human', fate: 'broken', avatarUrl: '/avatars/atago.png', pleasure: 92, desire: 88, character: K.characterFromPreset(atagoPreset), savedAt: 2, recall: '', memory: { version: 1, entries: [] } },
+  ]
+  p4.traps = [preset('pollen_garden')]
+  p4 = K.stuffDefense(p4, 0, 'trap', 'pollen_garden')
+  const baseTrig = K.triggerChance(p4, 1)
+  p4 = K.setCaptiveWarden(p4, 'w_atago', 1, 'enforcer')
+  assert.ok(K.triggerChance(p4, 1) > baseTrig, 'enforcer boosts trigger chance')
+  assert.equal(K.wardenHitBonus(p4, 1), 1)
+  const enfRoll = K.rollPlacedDefense(p4, 1, () => 0.05)
+  assert.ok(enfRoll && enfRoll.encounter.restraint >= 2)
+
+  // 切换为惑心助教 temptress + 高雄踏入爱宕驻防层触发 ⚡宿命羁绊暴击（欲望+8 + 羁绊欲+15/快+10）
+  p4 = K.setCaptiveWarden(p4, 'w_atago', 1, 'temptress')
+  const takaoBefore = { ...K.characterFromPreset(takaoPreset), floor: 1, pleasure: 12, desire: 15 }
+  p4.roster = [{ id: 'r_takao_p4', station: '在第1层', character: takaoBefore, session: null, conversationId: 'cp4', brief: { opening: 'corridor' } }]
+  p4.activeId = 'r_takao_p4'
+  const p4Ctx = K.keeperPromptContext(p4)
+  const p4Sys = buildSystemPrompt(takaoBefore, '', 'standard', null, undefined, p4Ctx)
+  assert.match(p4Sys, /【本层恶堕层主·爱宕（惑心助教）】/)
+  assert.match(p4Sys, /【⚡宿命羁绊暴击·爱宕（亲妹妹）】/)
+  const env1 = K.settleFloorEnvironment(p4, takaoBefore, { ...takaoBefore, pleasure: 20, desire: 20 }, 1)
+  assert.equal(env1.character.desire, 20 + 8 + 15, 'temptress +8 desire and bond shock +15 desire')
+  assert.equal(env1.character.pleasure, 20 + 10, 'bond shock +10 pleasure')
+  assert.ok(S.statusChanges(takaoBefore, env1.character).includes('目睹「爱宕」恶堕驻防'))
+  assert.ok(S.activeDefenses(takaoBefore, p4).some((d) => d.kind === 'warden' && d.bonded === true))
+  // 同一层第二回合不再重复触发一次性宿命冲击，但助教 +8 欲望持续生效
+  const env2 = K.settleFloorEnvironment(p4, env1.character, { ...env1.character }, 1)
+  assert.equal(env2.character.desire, env1.character.desire + 8)
+
+  // 双人 CG 生图联动：当 [SCENE] 含 2girls 时拼接驻防层主特征并移除 multiple girls 负面词
+  const duoImg = buildImagePrompt({
+    scene: '2girls, whispering, restrained, heavy blush',
+    character: takaoBefore,
+    warden: p4Ctx.wardenAnchor,
+    roomSceneTags: 'mirror room, reflections',
+    family: 'illustrious',
+  })
+  assert.ok(duoImg.prompt.includes('2girls'))
+  assert.ok(duoImg.prompt.includes('atago_(azur_lane)'))
+  assert.ok(duoImg.prompt.includes('mirror room'))
+  assert.equal(duoImg.negative.includes('multiple girls'), false)
+
+  // 6 种专属房间改造扣费、存档迁移与回合数值结算
+  assert.equal(Object.keys(K.ROOM_MODS).length, 6)
+  const essenceBeforeMod = p4.progress.essence
+  p4 = K.buyRoomMod(p4, 0, 'milking_pasture')
+  assert.equal(p4.floors[0].roomMod, 'milking_pasture')
+  assert.equal(p4.progress.essence, essenceBeforeMod - K.ROOM_MODS.milking_pasture.cost)
+  assert.equal(K.normalizeKeep(p4).floors[0].roomMod, 'milking_pasture')
+  const milkBefore = { ...kashino, floor: 1, bodyDevelopment: { breast: 3, clitoris: 0, urethra: 0, vagina: 0, anus: 0, exp: { breast: 10 } } }
+  const milkAfter = { ...milkBefore, bodyDevelopment: { ...milkBefore.bodyDevelopment, exp: { breast: 50 } } }
+  const milkSettled = K.settleFloorEnvironment(p4, milkBefore, milkAfter, 1)
+  assert.equal(milkSettled.extraEssence, 4, 'milking_pasture grants +4 extra essence for lactating/breast>=3')
+  assert.equal(milkSettled.character.bodyDevelopment.exp.breast, 70, 'breast exp +40 scaled by 1.5x -> +60 (10+60=70)')
+
+  p4 = K.buyRoomMod(p4, 1, 'hypno_sanctum')
+  const hypBefore = { ...takaoBefore, floor: 2, hp: 90, maxHp: 100, pleasure: 30, bodyDevelopment: { breast: 2, clitoris: 2, urethra: 0, vagina: 1, anus: 0 } }
+  const hypAfter = { ...hypBefore, hp: 70, pleasure: 35 }
+  const hypSettled = K.settleFloorEnvironment(p4, hypBefore, hypAfter, 2)
+  assert.equal(hypSettled.character.hp, 80, 'hypno_sanctum halves 20 HP loss to 10')
+  assert.equal(hypSettled.character.pleasure, 45, 'prevented 10 HP loss converts to +10 pleasure')
 }
 console.log('dungeon ok: placement, synergy settlement, theme, phases, level-up, migration, prompts')
